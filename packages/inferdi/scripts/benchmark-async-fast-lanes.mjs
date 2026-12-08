@@ -85,10 +85,12 @@ function prepareModule(value, label) {
 
     try {
       if (value === 'worktree') {
-        buildModule(
-          resolve(repositoryRoot, 'packages/inferdi/src/index.ts'),
-          outputPath
-        )
+        const entry = join(directory, 'variants.ts')
+        writeFileSync(entry, [
+          `export {Container as Production} from ${JSON.stringify(resolve(repositoryRoot, 'packages/inferdi/src/production.ts'))}`,
+          `export {Container as Development} from ${JSON.stringify(resolve(repositoryRoot, 'packages/inferdi/src/development.ts'))}`
+        ].join('\n'))
+        buildModule(entry, outputPath)
       } else {
         const ref = value.slice('git:'.length)
 
@@ -157,7 +159,7 @@ function benchFactory(...args) {
 }
 
 function buildGraph(Container, spec) {
-  let container = new Container({fast: spec.contract === 'fast'})
+  let container = Container(spec.contract)
   const deps = []
   const asyncKeys = []
 
@@ -344,7 +346,13 @@ function buildSpecs(filter) {
 }
 
 async function runWorker(modulePath, round, filter) {
-  const {Container} = await import(modulePath)
+  const {Container: Legacy, Production, Development} = await import(modulePath)
+  const supportsOptions = Legacy !== undefined && 'fast' in new Legacy()
+  const Container = Production !== undefined
+    ? (contract) => contract === 'fast' ? new Production() : new Development()
+    : supportsOptions
+      ? (contract) => new Legacy({fast: contract === 'fast'})
+      : () => new Legacy()
   const specs = buildSpecs(filter)
   const ordered = round % 2 === 0 ? specs : [...specs].reverse()
   const results = []

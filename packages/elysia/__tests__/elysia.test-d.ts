@@ -50,13 +50,66 @@ const inputRoot = new Container()
     'scoped'
   )
 
+declare const union: 'left' | 'right'
+declare const wide: string
+declare const pattern: `scope:${number}`
+declare const withReserved: 'scope' | 'set'
+
 describe('@inferdi/elysia types', () => {
+  it('only guarantees the selected dynamic slot after narrowing', () => {
+    expectTypeOf<InferdiElysiaContext<RequestContainer, typeof union>['left']>()
+      .toEqualTypeOf<RequestContainer | undefined>()
+    expectTypeOf<InferdiElysiaRootContext<RootContainer, typeof wide>['anything']>()
+      .toEqualTypeOf<RootContainer | undefined>()
+    expectTypeOf<InferdiElysiaLifecycleContext<RequestContainer, typeof pattern>['scope:1']>()
+      .toEqualTypeOf<RequestContainer | undefined>()
+    new Elysia().use(inferdiElysia({container: root, key: union})).get('/', ctx => {
+      expectTypeOf(ctx.left).toEqualTypeOf<RequestContainer | undefined>()
+      expectTypeOf(ctx.right).toEqualTypeOf<RequestContainer | undefined>()
+      // @ts-expect-error a union key installs only one slot
+      ctx.left.get('users')
+      return 'ok'
+    })
+    new Elysia().use(inferdiElysia({container: root, key: wide})).get('/', ctx => {
+      expectTypeOf(ctx.anything).toEqualTypeOf<RequestContainer | undefined>()
+      return 'ok'
+    })
+    new Elysia().use(inferdiElysia({container: root, key: pattern})).get('/', ctx => {
+      expectTypeOf(ctx['scope:1']).toEqualTypeOf<RequestContainer | undefined>()
+      return 'ok'
+    })
+    new Elysia().use(inferdiElysia({container: root, key: union, scopePerRequest: false})).get('/', ctx => {
+      expectTypeOf(ctx.left).toEqualTypeOf<RootContainer | undefined>()
+      return 'ok'
+    })
+  })
+
+  it('rejects statically known reserved context keys', () => {
+    // @ts-expect-error Elysia owns set
+    inferdiElysia({container: root, key: 'set'})
+    // @ts-expect-error cleanup owns phase
+    inferdiElysia({container: root, key: 'phase', scopePerRequest: false})
+    // @ts-expect-error one possible key is reserved
+    inferdiElysia({container: root, key: withReserved})
+    // @ts-expect-error Elysia filters constructor during context merge
+    inferdiElysia({container: root, key: 'constructor'})
+    // @ts-expect-error Elysia filters prototype during decorator merge
+    inferdiElysia({container: root, key: 'prototype', scopePerRequest: false})
+  })
+
   it('keeps the default createScope path in the unrefined type-state', () => {
     const scope = inputRoot.createScope()
 
     expectTypeOf<InferdiScopeOf<typeof inputRoot>>().toEqualTypeOf<typeof scope>()
     // @ts-expect-error — default adapter scope creation provides no inputs
     scope.getAsync('inputUsers')
+  })
+
+  it('requires a factory when options promise a refined scope', () => {
+    const refined = inputRoot.createScope({requestInput: new RequestContext()})
+    // @ts-expect-error the zero-argument factory does not provision requestInput
+    const options: InferdiElysiaOptions<typeof inputRoot, 'di', typeof refined> = {container: inputRoot}
+    void options
   })
 
   it('infers a refined scope from the custom createScope hook', () => {
@@ -136,6 +189,30 @@ describe('@inferdi/elysia types', () => {
     void app
   })
 
+  it('accepts separately typed default options and a custom refined factory', () => {
+    const defaults = {container: root} satisfies InferdiElysiaOptions<RootContainer>
+    new Elysia().use(inferdiElysia(defaults)).get('/', ({di}) => {
+      expectTypeOf(di).toEqualTypeOf<RequestContainer>()
+      return 'ok'
+    })
+
+    const createScope = (parent: typeof inputRoot) => parent.createScope({
+      requestInput: new RequestContext()
+    })
+    const custom = {
+      container: inputRoot,
+      key: 'requestScope',
+      createScope,
+      setupValidatedScope(scope, context) {
+        expectTypeOf(context.requestScope).toEqualTypeOf<typeof scope>()
+      }
+    } satisfies InferdiElysiaOptions<typeof inputRoot, 'requestScope', ReturnType<typeof createScope>>
+    new Elysia().use(inferdiElysia(custom)).get('/', ({requestScope}) => {
+      expectTypeOf(requestScope.getAsync('inputUsers')).toEqualTypeOf<Promise<InputUserService>>()
+      return 'ok'
+    })
+  })
+
   it('preserves custom createScope return types', () => {
     class CustomScope extends Container {
       readonly custom = true as const
@@ -186,7 +263,7 @@ describe('@inferdi/elysia types', () => {
         expectTypeOf(context).toEqualTypeOf<
           InferdiElysiaLifecycleContext<RequestContainer, 'di'>
         >()
-        expectTypeOf(context.di).toEqualTypeOf<RequestContainer | undefined>()
+        expectTypeOf(context.di).toEqualTypeOf<RequestContainer>()
       },
       autoDispose: (context) => {
         expectTypeOf(context.phase).toEqualTypeOf<

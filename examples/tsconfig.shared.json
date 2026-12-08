@@ -11,10 +11,14 @@
     "strict": true,
     "noEmit": true,
     "skipLibCheck": true,
+    "allowImportingTsExtensions": true,
     "baseUrl": "..",
     "paths": {
       "@inferdi/inferdi": [
         "packages/inferdi/src/index.ts"
+      ],
+      "@inferdi/inferdi/testing": [
+        "packages/inferdi/src/testing.ts"
       ]
     }
   },

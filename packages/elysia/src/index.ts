@@ -10,7 +10,7 @@
  * the runtime never reaches that hook (a connection aborts before the response
  * is produced, or the process exits mid-request), `dispose()` is not called.
  * The per-request scope is tracked in a `WeakMap`, so the bookkeeping itself is
- * collected once the `Request` is unreachable, but resources the scope holds
+ * collected once the Elysia context is unreachable, but resources the scope holds
  * (connections, handles) are released only when `dispose()` actually runs.
  *
  * @example
@@ -75,6 +75,23 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
 export type InferdiScopeOf<Root extends InferdiRoot> =
   ReturnType<Root['createScope']>
 
+// A single literal guarantees a property. A dynamic key only reserves possibilities.
+type KeyChoices<Key extends string> = { [K in Key]: Record<K, never> }[Key]
+type ScopeSlot<Scope, Key extends string> =
+  [keyof KeyChoices<Key>] extends [never] ? Partial<Record<Key, Scope>>
+    : {} extends KeyChoices<Key> ? Partial<Record<Key, Scope>>
+      : Record<Key, Scope>
+
+const reservedKeys = [
+  'body', 'query', 'params', 'headers', 'cookie', 'server', 'redirect', 'set',
+  'path', 'route', 'url', 'qi', 'request', 'store', 'status', 'response', 'responseValue',
+  'contentType', 'phase', 'error', 'code', '__proto__', 'constructor', 'prototype'
+] as const
+const reservedKeySet = new Set<string>(reservedKeys)
+type CustomKey<Key extends string> = Key & (
+  Extract<Key, (typeof reservedKeys)[number]> extends never ? unknown : never
+)
+
 /**
  * Elysia context fragment that exposes a concrete scope under a context key.
  *
@@ -84,9 +101,7 @@ export type InferdiScopeOf<Root extends InferdiRoot> =
 export type InferdiElysiaContext<
   Scope extends InferdiScope,
   Key extends string = 'di',
-> = {
-  [P in Key]: Scope
-}
+> = ScopeSlot<Scope, Key>
 
 /**
  * Elysia context fragment that exposes a root container under a context key.
@@ -97,9 +112,7 @@ export type InferdiElysiaContext<
 export type InferdiElysiaRootContext<
   Root extends InferdiRoot,
   Key extends string = 'di',
-> = {
-  [P in Key]: Root
-}
+> = ScopeSlot<Root, Key>
 
 /** Lifecycle phase that triggered request-scope cleanup. */
 export type InferdiElysiaLifecyclePhase = 'setup' | 'error' | 'afterResponse'
@@ -146,7 +159,7 @@ export type InferdiElysiaLifecycleContext<
   readonly request: Request
   readonly phase: InferdiElysiaLifecyclePhase
   readonly error?: unknown
-} & Partial<InferdiElysiaContext<Scope, Key>>
+} & InferdiElysiaContext<Scope, Key>
 
 /**
  * Context passed to `setupValidatedScope`. It runs through Elysia `resolve`,
@@ -167,7 +180,13 @@ export type InferdiElysiaValidatedContext<
  */
 export type InferdiElysiaSkipContext = {
   readonly request: Request
+  readonly set?: InferdiElysiaRequestContext['set']
 }
+
+type CreateScope<Root, Scope> = (
+  root: Root,
+  context: InferdiElysiaRequestContext
+) => MaybePromise<Scope>
 
 /**
  * Options for the default scoped mode: one request scope per request, exposed
@@ -185,17 +204,14 @@ export type ScopedOptions<
   /** The root container. */
   readonly container: Root
   /** Elysia context key. Defaults to `'di'`. */
-  readonly key?: Key
+  readonly key?: CustomKey<Key>
   /** Scoped mode marker. Omit or set `true` to keep per-request scopes. */
   readonly scopePerRequest?: true
   /**
    * Overrides how a request scope is created. Defaults to
    * `root.createScope()`. May be async.
    */
-  readonly createScope?: (
-    root: Root,
-    context: InferdiElysiaRequestContext
-  ) => MaybePromise<Scope>
+  readonly createScope?: CreateScope<Root, Scope>
   /**
    * Optional hook to hydrate the freshly created scope before route handlers
    * can read it from Elysia context.
@@ -234,7 +250,9 @@ export type ScopedOptions<
     error: unknown,
     context: InferdiElysiaLifecycleContext<Scope, Key>
   ) => MaybePromise<void>
-}
+} & (InferdiScopeOf<Root> extends Scope ? unknown : {
+  readonly createScope: CreateScope<Root, Scope>
+})
 
 /**
  * Options for root-only mode (`scopePerRequest: false`): exposes the root
@@ -250,7 +268,7 @@ export type RootOnlyOptions<
   /** The root container. */
   readonly container: Root
   /** Elysia context key. Defaults to `'di'`. */
-  readonly key?: Key
+  readonly key?: CustomKey<Key>
   /** Root-only mode marker. */
   readonly scopePerRequest: false
   /** Forbidden in root-only mode. */
@@ -278,7 +296,7 @@ export type RootOnlyOptions<
  */
 export type InferdiElysiaOptions<
   Root extends InferdiRoot,
-  Key extends string,
+  Key extends string = 'di',
   Scope extends InferdiScope = InferdiScopeOf<Root>,
 > =
   | ScopedOptions<Root, Key, Scope>
@@ -362,23 +380,35 @@ type BaseOptions = InferdiElysiaOptions<BaseRoot, string, BaseScope>
 
 /**
  * Per-request bookkeeping. One record is created in `derive` when the scope is
- * opened and mutated in `onError` if the request fails. `hasError` distinguishes
- * "no error" from "the error value happened to be `undefined`".
+ * opened. A configured validated setup must finish before ownership can be
+ * transferred. `hasError` distinguishes a thrown `undefined` from success.
  */
 type RequestState = {
   readonly scope: BaseScope
+  previousSlot?: SlotSnapshot
+  setupComplete?: true
   hasError: boolean
   error?: unknown
 }
 
+type SlotSnapshot = { readonly value: unknown } | undefined
+
+function readSlot(context: Record<string, unknown>, key: string): SlotSnapshot {
+  return Object.hasOwn(context, key) ? {value: context[key]} : undefined
+}
+
+function restoreSlot(context: Record<string, unknown>, key: string, slot: SlotSnapshot): void {
+  if (slot !== undefined) context[key] = slot.value
+  else delete context[key]
+}
+
 /*
- * Process-global on purpose: keyed by the unique `Request` identity, so it
- * never confuses requests, and a single `skipInferdiDispose(context)` call
- * suppresses disposal for every plugin instance on that request (see the
- * `skipInferdiDispose` docs). A per-factory `WeakSet` would make the skip
- * per-instance and force one call per mounted plugin
+ * All plugin instances share the ownership marker for one Elysia invocation.
+ * A request-only context remains supported for application-owned handoffs.
  */
-const skippedRequests = new WeakSet<Request>()
+type RequestIdentity = InferdiElysiaRequestContext['set']
+
+const skippedRequests = new WeakSet<object>()
 let pluginInstanceId = 0
 
 function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
@@ -560,17 +590,15 @@ async function disposeAfterSetupFailure<
  * fails, the recorded error forces disposal regardless, so a half-finished
  * stream still releases its scope.
  *
- * The skip is tracked by `Request` identity in a process-global set, so a single
- * call suppresses disposal for every InferDI plugin instance mounted on that
- * request — and only that request. This is intentional: it keeps the call to one
- * regardless of how many plugins are mounted, without polluting Elysia context.
+ * A single call with the Elysia context covers every InferDI plugin handling
+ * that invocation.
  *
  * @param context - The current Elysia context.
  */
 export function skipInferdiDispose(
   context: InferdiElysiaSkipContext
 ): void {
-  skippedRequests.add(context.request)
+  skippedRequests.add(context.set ?? context.request)
 }
 
 /**
@@ -599,7 +627,7 @@ export function inferdiElysia<
  */
 export function inferdiElysia<
   Root extends InferdiRoot,
-  Key extends string,
+  const Key extends string,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
 >(
   options: ScopedOptions<Root, Key, Scope> & {
@@ -630,7 +658,7 @@ export function inferdiElysia<
  */
 export function inferdiElysia<
   Root extends InferdiRoot,
-  Key extends string,
+  const Key extends string,
 >(
   options: RootOnlyOptions<Root, Key> & {
     readonly key: Key
@@ -641,6 +669,9 @@ export function inferdiElysia(options: unknown): unknown {
   const typedOptions = options as BaseOptions
   const root = typedOptions.container
   const key = typedOptions.key ?? 'di'
+  if (reservedKeySet.has(key)) {
+    throw new Error(`@inferdi/elysia: context key "${key}" is reserved. Choose a different key.`)
+  }
   const scoped = typedOptions.scopePerRequest !== false
   const instanceId = ++pluginInstanceId
   const seed = {
@@ -650,15 +681,19 @@ export function inferdiElysia(options: unknown): unknown {
   }
 
   if (!scoped) {
-    return new Elysia({
+    const plugin = new Elysia({
       name: '@inferdi/elysia',
       seed
-    }).decorate(key, root)
+    })
+    // The string overload treats an empty key as an object argument.
+    return key === '' ? plugin.decorate({'': root}) : plugin.decorate(key, root)
   }
 
-  const requestState = new WeakMap<Request, RequestState>()
-  const hasCustomCreateScope = typedOptions.createScope !== undefined
-  const hasSetupScope = typedOptions.setupScope !== undefined
+  // Elysia allocates a fresh response settings object even when handle()
+  // receives the same Fetch Request more than once.
+  const requestState = new WeakMap<RequestIdentity, RequestState>()
+  const hasPreValidationHooks =
+    typedOptions.createScope !== undefined || typedOptions.setupScope !== undefined
   const hasCustomDisposeScope = typedOptions.disposeScope !== undefined
   const hasDisposeErrorHandler = typedOptions.onDisposeError !== undefined
   /*
@@ -684,18 +719,21 @@ export function inferdiElysia(options: unknown): unknown {
   const onDisposeError = typedOptions.onDisposeError
 
   function disposeDefaultOnce(
-    request: Request
+    request: Request,
+    set: RequestIdentity
   ): void | PromiseLike<void> {
-    const state = requestState.get(request)
+    const state = requestState.get(set)
 
     if (state === undefined) return
 
     const scope = state.scope
     const phase = state.hasError ? 'error' as const : 'afterResponse' as const
     const error = state.error
-    requestState.delete(request)
+    requestState.delete(set)
 
-    if (phase === 'afterResponse' && skippedRequests.has(request)) return
+    const handedOff = setupValidatedScope === undefined || state.setupComplete === true
+    if (handedOff && phase === 'afterResponse' &&
+        (skippedRequests.has(set) || skippedRequests.has(request))) return
 
     /*
      * Stay synchronous when dispose() is synchronous: no `async`, so a sync
@@ -720,17 +758,19 @@ export function inferdiElysia(options: unknown): unknown {
     }
   }
 
-  async function disposeOnce(request: Request) {
-    const state = requestState.get(request)
+  async function disposeOnce(request: Request, set: RequestIdentity) {
+    const state = requestState.get(set)
 
     if (state === undefined) return
 
     const scope = state.scope
     const phase = state.hasError ? 'error' as const : 'afterResponse' as const
     const error = state.error
-    requestState.delete(request)
+    requestState.delete(set)
 
-    if (phase === 'afterResponse' && skippedRequests.has(request)) return
+    const handedOff = setupValidatedScope === undefined || state.setupComplete === true
+    if (handedOff && phase === 'afterResponse' &&
+        (skippedRequests.has(set) || skippedRequests.has(request))) return
 
     const disposeContext = lifecycleContext(
       key,
@@ -740,9 +780,9 @@ export function inferdiElysia(options: unknown): unknown {
       error
     )
     const errors: unknown[] = []
-    let shouldDispose = autoDispose !== false
+    let shouldDispose = !handedOff || autoDispose !== false
 
-    if (typeof autoDispose === 'function') {
+    if (handedOff && typeof autoDispose === 'function') {
       try {
         const autoDisposeResult = autoDispose(disposeContext)
         shouldDispose = isPromiseLike(autoDisposeResult)
@@ -787,32 +827,43 @@ export function inferdiElysia(options: unknown): unknown {
     seed
   })
 
-  const withScope = !hasCustomCreateScope && !hasSetupScope
-    ? plugin.derive({ as: 'scoped' }, (context) => {
+  const withScope = !hasPreValidationHooks && setupValidatedScope === undefined
+    ? plugin.derive({ as: 'scoped' }, ({ set }) => {
         const scope = root.createScope()
 
-        requestState.set(context.request, { scope, hasError: false })
+        requestState.set(set, { scope, hasError: false })
 
         return {
           [key]: scope
         }
       })
+    : !hasPreValidationHooks
+    ? plugin.derive({ as: 'scoped' }, (context) => {
+        const scope = root.createScope()
+        // Inspect only the custom slot here. Escaping the full derive context
+        // would make Sucrose enable parsing unrelated request fields.
+        const slots: Record<string, unknown> = context
+        const previousSlot = Object.hasOwn(slots, key) ? {value: slots[key]} : undefined
+        requestState.set(context.set, {scope, hasError: false, previousSlot})
+        return { [key]: scope }
+      })
     : plugin.derive({ as: 'scoped' }, async (context) => {
         const scope = await createScope(root, context)
 
         try {
-          requestState.set(context.request, { scope, hasError: false })
-
           if (setupScope !== undefined) {
             await setupScope(scope, context)
           }
 
+          const state: RequestState = {scope, hasError: false}
+          if (setupValidatedScope !== undefined) {
+            state.previousSlot = readSlot(context, key)
+          }
+          requestState.set(context.set, state)
           return {
             [key]: scope
           }
         } catch (error) {
-          requestState.delete(context.request)
-          skippedRequests.delete(context.request)
           await disposeAfterSetupFailure(
             scope,
             context.request,
@@ -832,7 +883,7 @@ export function inferdiElysia(options: unknown): unknown {
     withValidatedScope = withValidatedScope.resolve(
       { as: 'scoped' },
       async (context) => {
-        const state = requestState.get(context.request)
+        const state = requestState.get(context.set)
 
         /* v8 ignore start -- invariant: resolve runs only after derive opened
            the scope; unreachable unless Elysia changes hook ordering */
@@ -845,10 +896,31 @@ export function inferdiElysia(options: unknown): unknown {
         }
         /* v8 ignore stop */
 
-        await setupValidatedScopeHook(
-          state.scope,
-          context as InferdiElysiaValidatedContext<BaseScope, string>
-        )
+        const slots: Record<string, unknown> = context
+        const shadowed = slots[key] !== state.scope
+        const visible = shadowed ? readSlot(slots, key) : undefined
+        if (shadowed) slots[key] = state.scope
+
+        try {
+          await setupValidatedScopeHook(
+            state.scope,
+            context as InferdiElysiaValidatedContext<BaseScope, string>
+          )
+        } catch (error) {
+          requestState.delete(context.set)
+          try {
+            await disposeAfterSetupFailure(
+              state.scope, context.request, error, key, disposeScope, onDisposeError
+            )
+          } finally {
+            // A sibling may have published a scope under the same key.
+            restoreSlot(slots, key, shadowed ? visible : state.previousSlot)
+          }
+        }
+
+        if (shadowed) restoreSlot(slots, key, visible)
+        state.previousSlot = undefined
+        state.setupComplete = true
 
         return {}
       }
@@ -856,25 +928,25 @@ export function inferdiElysia(options: unknown): unknown {
   }
 
   /*
-   * The disposal hooks read only `request` (destructured), never the whole
+   * The disposal hooks read only `request` and `set` (destructured), never the whole
    * context. Elysia's Sucrose statically analyzes every lifecycle handler and,
    * the moment a handler passes the full `context` to another function, marks
    * *all* of `body`/`query`/`cookie`/`headers` as needed — forcing Elysia to
-   * parse them on every request in this plugin's scope. Touching only `request`
+   * parse them on every request in this plugin's scope. Touching only those fields
    * keeps that inference empty, so the adapter adds no request-time parsing for
    * routes that do not ask for it. `request` is not an inference-gated field
    */
   return withValidatedScope
-    .onError({ as: 'scoped' }, ({ request, error }) => {
-      const state = requestState.get(request)
+    .onError({ as: 'scoped' }, ({ set, error }) => {
+      const state = requestState.get(set)
       if (state !== undefined) {
         state.hasError = true
         state.error = error
       }
     })
-    .onAfterResponse({ as: 'scoped' }, async ({ request }) =>
+    .onAfterResponse({ as: 'scoped' }, async ({ request, set }) =>
       useDefaultDisposePath
-        ? disposeDefaultOnce(request)
-        : disposeOnce(request)
+        ? disposeDefaultOnce(request, set)
+        : disposeOnce(request, set)
     )
 }

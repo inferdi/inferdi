@@ -4,11 +4,377 @@ This file collects the breaking-change checklists for each major version of `@in
 
 ## Table of Contents
 
+- [Migration to 7.0](#migration-to-70)
 - [Migration to 6.0](#migration-to-60)
 - [Migration to 5.0](#migration-to-50)
 - [Migration to 4.0](#migration-to-40)
 - [Migration to 3.0](#migration-to-30)
 - [Migration to 2.0](#migration-to-20)
+
+## Migration to 7.0
+
+Upgrade the installed `@inferdi/*` packages together from 6.1.1 to 7.0.0.
+
+### Select the runtime through the import
+
+Remove `fast` constructor arguments and imports of `ContainerOptions`.
+Both runtimes retain the live scope chain and permit free-key registrations
+after scopes exist.
+
+The npm root selects development via the loader’s `development` condition.
+The JSR root selects production. Use `@inferdi/inferdi/production` or
+`@inferdi/inferdi/development` for an explicit selection. Root declarations
+always expose the application contract.
+
+Import the test constructor from `@inferdi/inferdi/testing` before calling
+`.override()`. If the application constructs its own container, run Vitest
+with `NODE_OPTIONS=--conditions=development` and verify the constructor before
+applying overrides. Apply them before the first resolution.
+
+### Build the graph through registrations
+
+Start with `new Container()` and add services through registration methods.
+`Container<Graph>` describes an existing graph in a type annotation. To
+name a graph built from a function, use `ReturnType<typeof buildContainer>`.
+
+If `exactOptionalPropertyTypes` is off, represent omitted positional
+dependencies with a union such as `readonly [] | readonly ["db"]`. A class
+whose tuple can select an async key must be resolved with `getAsync()`. If the
+tuple also permits a sync selection, its companion is `Lazy<T> | AsyncLazy<T>`.
+
+Pass constructor and factory dependencies as inline arrays or readonly tuples.
+A deps-aware factory can read keys present in every possible tuple. Closure
+factories expose read operations in types. Move registrations, scope creation
+and disposal to the caller. Let `registerAsyncFactory` infer its generic
+arguments from the readonly keys and callback. Add a return type to the
+callback when a registration should expose an interface.
+Pass `undefined` for the lifetime to add a lazy companion with the default
+singleton lifetime.
+
+Resolve scoped services and services that transitively require them on a child
+from `createScope()`. This applies to lazy companions too. When annotating a
+child explicitly, use `Container.Scope<Graph>`. When describing a transitive
+scope requirement in a named module, wrap its spec with `WithScope`.
+
+### Registrations reject visible duplicates
+
+In 6.1.1 this code could replace an unresolved registration through a stale
+fluent reference. In 7.0 the development runtime rejects the duplicate before
+changing the graph. Production assumes a valid graph.
+
+```ts
+import { Container } from '@inferdi/inferdi/development'
+
+const base = new Container()
+const app = base.registerFactory('settings', () => ({region: 'prod'}))
+base.registerFactory('settings', () => ({region: 'test'}))
+```
+
+Use a typed override before resolving a replaceable registration. For a seeded
+value or a graph already in use, construct a fresh graph and dispose the old
+graph at its ownership boundary.
+
+```ts
+import { Container } from '@inferdi/inferdi/testing'
+
+const app = new Container()
+  .registerFactory('settings', () => ({region: 'prod'}))
+  .override('settings', {region: 'test'})
+```
+
+Development checks primary and lazy keys against visible registrations and
+supplied inputs, including conflicts with live descendants. A parent may add
+free keys while children are live. Use distinct keys if a parent and child
+register independently. A compatible test replacement uses `.override()`.
+
+### Check the replacement against every possible key
+
+An annotation with `Module<Requirements, Provides>` or explicit
+`.use<Requirements, Provides>()` type arguments publishes the service types
+for reads. For test overrides of those services, let `.use()` infer the
+callback's result. Check the public interface with `satisfies Module<Requirements, Provides>`
+on the callback to preserve its inferred types. A published scope input
+must preserve the value type accepted by the module.
+
+In 7.0, `.override(key, value)` requires `value` to fit every possible
+registration for each selected key. A single service typed as
+`Spec<string | number>` accepts either value type. When two branches
+register the same key as `Spec<string>` and `Spec<number>`, apply the
+override in the branch that determines the concrete service type.
+
+Apply test overrides and supply scope inputs on the concrete container after
+`.use()` returns. The callback sees a `ModuleContainer` whose requirements
+may be broader than the concrete graph.
+
+Scope input declarations require finite literal or unique-symbol keys. Replace
+template-pattern index signatures with explicit keys. Supplied keys must be
+missing in every possible graph branch, and existing runtime registrations
+block provision even when they were added through another builder reference.
+
+For a choice between `port` (`number`) and `host` (`string`), narrow the key
+before choosing the replacement.
+
+```ts
+import { Container } from '@inferdi/inferdi/testing'
+
+const app = new Container()
+  .registerFactory('port', (): number => 80)
+  .registerFactory('host', (): string => 'localhost')
+
+function replace(key: 'port' | 'host') {
+  if (key === 'port') return app.override(key, 8080)
+  return app.override(key, 'test')
+}
+```
+
+A forwarding wrapper with `key: K` and `value: Services[K]` could accept
+mismatched arguments when `K` was a union. Type the wrapper as a union of
+key/value tuples and narrow by the first element before forwarding the pair.
+
+```ts
+function replacePair(...pair: ['port', number] | ['host', string]) {
+  if (pair[0] === 'port') return app.override(...pair)
+  return app.override(...pair)
+}
+```
+
+If a generic wrapper forwards a key constrained to services with the same
+type, pass the constraint explicitly. For example, if `port` and `timeout`
+both hold numbers, call `app.override<'port' | 'timeout'>(key, value)` inside
+the wrapper. TypeScript checks the value against both services.
+
+### Select a typed key before resolving
+
+In 6.1.1, a dynamic key could be passed to `.get()` after a `.has()` check.
+
+```ts
+const app = new Container().registerValue('name', 'Ada')
+function read(key: string) {
+  if (app.has(key)) return app.get(key)
+}
+```
+
+In 7.0, `.has()` returns a boolean for the live registry. Compare the key
+with the known keys of the typed graph. A symbol guard can preserve a
+`unique symbol` type.
+
+```ts
+const TOKEN = Symbol('token')
+const app = new Container()
+  .registerValue('name', 'Ada')
+  .registerValue(TOKEN, 42)
+
+function isToken(key: string | symbol): key is typeof TOKEN {
+  return key === TOKEN
+}
+
+function read(key: string | symbol) {
+  if (key === 'name' || isToken(key)) return app.get(key)
+}
+```
+
+### Register a dynamic key without promising every candidate
+
+Calling a registration method with a union, `string`, `symbol`, or a
+template-literal pattern registers one actual key. In 7.0 the compiler reserves
+every possible key to prevent later collisions. Only known keys appear in
+typed lookups, dependency lists, overrides, and the flattened graph helpers.
+This also applies to lazy companions. An exact companion for a dynamic
+primary key still resolves to the correctly typed wrapper.
+
+TypeScript may retain an intersection between template-literal patterns even
+when their prefixes differ. For example, a registration typed as
+`` `plugin:${string}` `` can block a subsequent registration typed as
+`` `other:${string}` ``.
+
+If you select an implementation, register it under a stable service key.
+
+```ts
+interface Transport {
+  send(message: string): void
+}
+
+function transportGraph(secure: boolean, tls: Transport, plain: Transport) {
+  return new Container().registerValue('transport', secure ? tls : plain)
+}
+```
+
+If the selected key matters, narrow it before registration and return a
+function bound to that branch.
+
+```ts
+function registerSelected(key: 'a' | 'b') {
+  if (key === 'a') {
+    const app = new Container().registerValue('a', 42)
+    return () => app.get('a')
+  }
+  const app = new Container().registerValue('b', 42)
+  return () => app.get('b')
+}
+
+const readSelected = registerSelected('a')
+const value = readSelected()
+```
+
+For arbitrary runtime strings, store the values in an application-owned
+`Map<string, Service>` registered under a fixed key if consumers need it.
+The map's lookup reflects the possibility that a name is absent.
+
+For named modules with dynamic outputs, put their candidate keys in
+`Module<Requirements, Provides, PossibleKeys>`. Keep the exact outputs
+in `Provides`. Inline `.use()` infers both.
+
+### Preserve module outputs in every branch
+
+All branches passed to `.use()` must register the same known output keys. In 6.1.1
+a module could conditionally add a key and return the original graph from
+another branch. In 7.0, return a value for that key in each branch.
+
+```ts
+const base = new Container().registerValue('env', 'production' as string)
+const app = base.use((c) => c.get('env') === 'test'
+  ? c.registerValue('fixture', true)
+  : c.registerValue('fixture', false))
+const fixture: boolean = app.get('fixture')
+```
+
+### Use the module view for registration
+
+Every overload of `.use()` checks module requirements, including each
+possible state of a conditionally registered service. A module that needs a
+synchronous service requires it to be synchronous in every branch.
+
+If you previously wrote `app.use<OutputMap>(addFeature)`, use
+`app.use(addFeature)` or `app.use<typeof addFeature>(addFeature)`. The
+explicit `.use<Requirements, Provides, PossibleKeys>()` form still works.
+
+Change explicit callback parameters from `Container<Requirements>` to
+`ModuleContainer<Requirements>`, or annotate the whole function with
+`Module<Requirements, Provides>`. The view supports service resolution,
+registration, scope input declarations, and nested modules. Factories
+registered from the view receive a read-only resolver. Use the concrete
+container outside the callback for overrides, scope creation, and disposal.
+
+Register through the `ModuleContainer` passed to the callback and return that
+same view. Development reports `MODULE_RESULT` after the callback if it returns
+another object. Existing registrations stay on the underlying container.
+Deps-aware factory resolvers and module closure resolvers have distinct
+bound methods in both runtimes.
+
+### Write the async mode in explicit graph entries
+
+`Spec<V, L>` describes a synchronous entry with `async: false`.
+`AsyncSpec<V, L>` describes a declarative async entry with `async: true`.
+For hand-written entries that previously declared only `type` and `lifetime`,
+use `Spec` or add `readonly async: false` to the type. This field is type-only.
+Use `DependenciesMap` for generic constraints spanning both modes and
+`Spec<V, L> | AsyncSpec<V, L>` for a key that may have either mode.
+
+A callback passed to `.use<Requirements, Provides>(fn)` must accept every mode
+in the requirements. Read mixed keys with `getAsync()` in those callbacks and
+in ordinary resolver helpers.
+
+### Dispose from the owner's lifecycle boundary
+
+While a container synchronously creates a service for its cache,
+`dispose()` rejects and `[Symbol.dispose]()` throws. The container stays open
+for the creation to finish and for a later teardown. Once the resolver has
+cached an initialization Promise, `dispose()` can await it and clean up the
+resource. Request teardown from outside the factory.
+
+### Move React scope ownership to the scopes entry
+
+In 6.1.1 you could create a managed child directly from a root binding.
+
+```ts
+import {inferdiReact} from '@inferdi/react'
+
+const AppDI = inferdiReact<typeof root>()
+const PageDI = AppDI.createScope()
+```
+
+Use the subpath and pass an explicit synchronous factory in 7.0.
+
+```ts
+import {inferdiReact} from '@inferdi/react'
+import {inferdiReactScope} from '@inferdi/react/scopes'
+
+const AppDI = inferdiReact<typeof root>()
+const PageDI = inferdiReactScope(AppDI, {
+  createScope: (parent) => parent.createScope(),
+  onDisposeError(error) {
+    void reportError(error)
+  }
+})
+```
+
+| 6.1.1 | 7.0 |
+| --- | --- |
+| `AppDI.createScope({createScope})` | `inferdiReactScope(AppDI, {createScope})` |
+| `setupScope` initializing async services | Declarative async registrations and `useAsyncService` or `useAsyncServices` under Suspense |
+| `setupScope` gating access until preparation succeeds | Create and prepare the container in application code, then pass it to the ordinary `Provider` and own its disposal |
+| `disposeScope` | Container-owned disposal protocols or application ownership with the ordinary `Provider` |
+| Async `onDisposeError` | A synchronous callback returning `undefined`, which can start telemetry with `void reportError(error)` |
+| `InferdiReactScopeBinding<Parent, Scope, Input>` and `InferdiReactScopeOptions` from the root | Import from `@inferdi/react/scopes` and use `InferdiReactScopeBinding<Scope, Input>` |
+| `InferdiProviderProps`, `InferdiScopeProviderBaseProps`, `InferdiScopeProviderProps` | Derive props with `ComponentProps<typeof AppDI.Provider>` or `ComponentProps<typeof PageDI.ScopeProvider>` |
+| `InferdiService<C, K>` | `Container.Resolve<C>[K]` |
+| `InferdiGraphOf`, `InferdiRoot`, `InferdiScope`, `InferdiScopeOf`, `MaybePromise` | Infer the concrete container or define any application-specific structural contract locally |
+
+### Choose a separate Hono or Koa scope key
+
+Hono and Koa expose the scope in `setupScope`. When the upstream type is
+supplied to `inferdiHono()` or `inferdiKoa()`, an incompatible selected key
+produces a type error. Native `.use()` can still accept the middleware when
+the conflicting type is declared only on the application. Each adapter checks
+the actual value before scope creation and before exposure. It accepts
+`undefined` or a value with a callable `dispose()`. A collision leaves the
+upstream value in place and prevents setup and downstream handlers from running.
+
+If a custom factory has already created a scope when the conflict is detected,
+InferDI runs exposure-failure cleanup. A custom disposer should use its
+`scope` argument during this cleanup because the context still has the upstream
+value. The original collision reaches the normal framework error handler.
+
+If upstream code writes `di: string`, give the InferDI scope its own key.
+With `label` registered on the root, the Hono route can use both variables.
+
+```ts
+const app = new Hono<{Variables: {di: string}}>()
+  .use(async (c, next) => {
+    c.set('di', 'upstream')
+    await next()
+  })
+  .use(inferdiHono({container: root, key: 'requestScope'}))
+  .get('/', (c) => c.json({
+    source: c.var.di.toUpperCase(),
+    service: c.var.requestScope.get('label')
+  }))
+```
+
+The same change preserves the original Koa state.
+
+```ts
+const app = new Koa<{di: string}>()
+  .use(async (ctx, next) => {
+    ctx.state.di = 'upstream'
+    await next()
+  })
+  .use(inferdiKoa({container: root, key: 'requestScope'}))
+  .use((ctx) => {
+    ctx.body = {
+      source: ctx.state.di.toUpperCase(),
+      service: ctx.state.requestScope.get('label')
+    }
+  })
+```
+
+### Narrow dynamic adapter keys
+
+A custom literal key in Elysia, Hono or Koa still exposes a required slot.
+Check the slot before resolving services when the key is dynamic. Choose an
+Elysia key outside framework and cleanup-context fields. Use TypeScript 5.4
+or later for Elysia route inference. In Node.js, use Node 16.9 or later for
+Hono and supply Fetch APIs through the host.
 
 ## Migration to 6.0
 

@@ -1,6 +1,6 @@
 # 作用域与资源释放
 
-作用域将请求本地服务的生命周期限定在单个工作单元内。子作用域继承父级的每一项注册，但会缓存它自己的作用域级实例并拥有它们的清理职责——因此为某个请求创建的作用域永远不会与另一个请求共享状态，也不会比它存活得更久。
+作用域为一次工作提供独立的作用域服务缓存。它继承祖先的注册和已提供的输入。每个作用域负责在自己的生命周期边界清理缓存中的资源。
 
 ```ts
 const root = new Container()
@@ -10,13 +10,15 @@ const root = new Container()
 
 async function handle(request: Request) {
   await using scope = root.createScope({ request })
-  return scope.get('handler').run()
+  return await scope.get('handler').run()
 }
 ```
 
 `db` 是根 singleton。request 作为外部作用域输入，仍由应用管理；`handler` 则由请求作用域创建并释放。
 
-`scoped` 注册属于子作用域。默认的 `fast: false` 会在根容器解析此类注册时抛出 `Scoped "key" cannot be resolved from the root container. Use createScope().`。请从 `createScope()` 返回的容器解析该键。`fast: true` 会跳过这项运行时检查。
+在 `createScope()` 返回的子作用域中解析 `scoped` 服务。从根容器读取时，开发运行时会报告 `SCOPE_REQUIRED`。子作用域存续期间，父作用域或中间作用域仍可注册空闲键。
+
+开发运行时会拒绝与现有注册或已提供的作用域输入冲突的操作，包括祖先后续注册时引入的冲突。生产运行时假定图有效。
 
 ## 作用域输入
 
@@ -46,7 +48,7 @@ scope.get('service')
 | `.override()` 的值 | 应用或测试 fixture |
 | 作用域输入 | 打开作用域的代码 |
 
-`root.dispose()` 不会级联到已经创建的子作用域。请在各自的生命周期边界处释放作用域。
+只有当前作用域及其所有祖先都处于打开状态时才可解析服务。开发运行时会诊断已关闭分支上的读取，包括缓存命中。关闭祖先不会关闭子作用域或取消已开始的初始化。请在子作用域各自的生命周期边界关闭它们，条件允许时先于祖先关闭。
 
 ## 原生资源管理
 
@@ -59,12 +61,20 @@ await using asyncScope = root.createScope()
 
 当任何被拥有的资源可能是异步的时候，请使用 `await using` 或 `await container.dispose()`。
 
+同步清理使用 `Symbol.dispose` 和 `.dispose()`。仅提供异步清理方法的资源需要异步清理。
+
 ## 释放协议
 
-被拥有的实例按创建顺序的逆序释放。容器会依次探测：
+异步清理按创建顺序的逆序释放所属实例，并按以下顺序查找清理方法。
 
 1. `Symbol.asyncDispose`
 2. `Symbol.dispose`
 3. `.dispose()`
 
 如果多个释放器失败，InferDI 会把它们收集到一个 `AggregateError` 中，这样一个糟糕的清理不会阻止后续资源被关闭。
+
+异步释放会先监听所有已缓存的初始化，再等待它们结束。随后按资源首次进入所有权队列的逆序释放。同一资源的多个别名只会触发一次释放。
+
+请在容器生命周期结束时发起释放。在缓存服务创建或资源释放回调的同步部分调用 `dispose()` 会收到拒绝，直接返回正在进行的释放 Promise 也会失败。在打开的容器同步创建服务时，`[Symbol.dispose]()` 会抛出错误。如果回调跨过异步边界后等待自己的容器完成释放，仍可能死锁。
+
+异步清理只作用于当前容器，且可以重复调用。并发调用共享同一个进行中的 Promise。一个可释放资源只能有一个缓存所有者。该所有者只释放同一资源一次，并按首次创建的逆序释放各资源。

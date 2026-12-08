@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest'
-import {Container} from '../src/Container'
+import {Container} from '../src/production'
 
 interface Service {
   readonly id: number
@@ -42,7 +42,7 @@ function resolveRepeatedly(container: RuntimeContainer, key: string): Service {
   return value!
 }
 
-describe('registerClass constructor-pool stress', () => {
+describe('production constructor-pool stress', () => {
   it('preserves constructor identity and dependency order after repeated resolves', () => {
     for (let arity = 0; arity < CONSTRUCTOR_POOL_SIZES.length; arity++) {
       const constructors = Array.from(
@@ -51,7 +51,7 @@ describe('registerClass constructor-pool stress', () => {
       )
 
       for (let constructorIndex = 0; constructorIndex < constructors.length; constructorIndex++) {
-        const container = new Container({fast: true}) as unknown as RuntimeContainer
+        const container = new Container() as unknown as RuntimeContainer
         const deps = Array.from(
           {length: arity},
           (_, index) => `a${arity}c${constructorIndex}d${index}`
@@ -75,7 +75,7 @@ describe('registerClass constructor-pool stress', () => {
         expect(value.values).toEqual(expected)
       }
 
-      const reused = new Container({fast: true}) as unknown as RuntimeContainer
+      const reused = new Container() as unknown as RuntimeContainer
       const reusedDeps = Array.from({length: arity}, (_, index) => `reused${index}`)
       const reusedExpected = reusedDeps.map((_, index) => arity * 10_000 + index)
       for (let index = 0; index < reusedDeps.length; index++) {
@@ -87,7 +87,7 @@ describe('registerClass constructor-pool stress', () => {
       expect(reusedValue.id).toBe(arity * 100)
       expect(reusedValue.values).toEqual(reusedExpected)
 
-      const extra = new Container({fast: true}) as unknown as RuntimeContainer
+      const extra = new Container() as unknown as RuntimeContainer
       const extraDeps = Array.from({length: arity}, (_, index) => `extra${index}`)
       const extraExpected = extraDeps.map((_, index) => arity * 100_000 + index)
       for (let index = 0; index < extraDeps.length; index++) {

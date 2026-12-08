@@ -78,11 +78,15 @@ new Container()
 
 Use `.override()` when a test intentionally replaces a service. Keep the returned container from every registration; an older reference does not carry later graph state. [Bad Practices](./bad-practices#stale-builder-references) shows the failure mode.
 
-The uniqueness guard checks every possible value of a key type. After registering `'dsn'`, a candidate typed as `'dsn' | 'replica'` is rejected because it might overwrite `'dsn'` at runtime. Broad `string` and `symbol` keys remain valid when they cannot overlap the known graph, although widening a key also makes the graph less precise.
+The guard checks possible collisions with both known keys and earlier dynamic registrations. After a call with `'dsn' | 'replica'`, both names are reserved against duplicate registrations. Typed resolution and dependencies can only use known keys. The same rule applies to `string`, `symbol`, and template-literal patterns.
+
+TypeScript can treat two template-literal patterns as intersecting even when their prefixes differ. Registering a key of type `` `plugin:${string}` `` can therefore block a later registration of type `` `other:${string}` ``.
+
+Development rejects collisions with existing registrations or supplied scope inputs, including conflicts introduced by late ancestor registrations. Production assumes a valid graph.
 
 ## Dynamic Keys
 
-Literal keys are checked directly by `.get()`. Narrow a key obtained at runtime with `.has()`:
+Compare a runtime key with keys in the declared graph before resolving it.
 
 ```ts twoslash
 import { Container } from '@inferdi/inferdi'
@@ -93,12 +97,12 @@ const container = new Container()
 
 declare const key: string | symbol
 
-if (container.has(key)) {
+if (key === 'answer' || key === 'name') {
   await container.getAsync(key)
 }
 ```
 
-`.has()` proves registration. It does not prove that missing scope inputs are ready or that an async key is accepted by synchronous `.get()`.
+`.has()` returns a boolean for runtime registration. A child can observe a late parent registration through `.has()` even though its static graph has no such key.
 
 ## Lifetime in the Type
 
@@ -121,7 +125,7 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-The default runtime contract repeats cycle and lifetime checks for casts, dynamic keys, and captured containers that TypeScript cannot inspect. `{ fast: true }` is a separate fixed-graph contract with fewer runtime checks.
+Development checks synchronous cycles and lifetime violations within the same tree, including cached short-lived values. It rejects synchronous access to declarative async registrations. Use `getAsync()` for those services.
 
 ## Readiness and Async Status
 

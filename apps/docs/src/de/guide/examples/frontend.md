@@ -6,7 +6,7 @@ Vergleiche, wo der Scope erstellt wird, wie Kindkomponenten darauf zugreifen und
 
 | Beispiel | Inhalt |
 |---|---|
-| [`react.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react.tsx) | Von `@inferdi/react` verwalteter Feature-Scope |
+| [`react.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react.tsx) | Von `@inferdi/react/scopes` verwalteter Feature-Scope |
 | [`react-native.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react-native.tsx) | Scope für einen React-Native-Screen |
 | [`vue.ts`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/vue.ts) | Scope-Grenze über provide/inject in Vue 3 |
 | [`svelte.ts`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/svelte.ts) | Scope-Grenze über den Svelte-Kontext |

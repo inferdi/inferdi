@@ -1,11 +1,13 @@
 # Elysia Adapter
 
-[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) is an Elysia v1 plugin. In scoped mode it creates one request scope, exposes it on Elysia context, keeps it available for user error handlers, and disposes it from `onAfterResponse`.
+[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) is an Elysia `^1.4.20` plugin. In scoped mode it creates one request scope, exposes it on Elysia context, keeps it available for user error handlers, and disposes it from `onAfterResponse`.
+
+For Elysia `2.0.0-rc.7`, use the [Elysia 2 adapter (`@inferdi/elysia2`)](./elysia2).
 
 ## Install
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/elysia elysia
+pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ```
 
 ```ts
@@ -19,7 +21,7 @@ import { inferdiElysia } from '@inferdi/elysia'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
 }
 
 class Users {
@@ -31,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 
@@ -84,6 +87,8 @@ Routes must be registered after `.use(inferdiElysia(...))` in the typed Elysia c
 | `autoDispose`         | `true`               | `false` or predicate `false` transfers ownership. |
 | `onDisposeError`      | `console.error`      | Cleanup failure sink.                             |
 
+`InferdiElysiaOptions<typeof root>` defaults to `di`. For a custom literal key with a refined scope, specify both types in the options and pass those options to `inferdiElysia`.
+
 ## Root-Only Mode
 
 ```ts
@@ -99,7 +104,7 @@ Root-only mode exposes the root container and installs no request-scope lifecycl
 
 ## Lifecycle Notes
 
-Cleanup is lifecycle-bound to `onAfterResponse`. If Elysia never reaches that hook, the adapter cannot release resources held by the request scope. The per-request bookkeeping is weakly held, but resource disposal requires the lifecycle hook to run.
+Cleanup is lifecycle-bound to `onAfterResponse`. If Elysia never reaches that hook, the adapter cannot release resources held by the request scope. The per-request bookkeeping is weakly held, but resource disposal requires the lifecycle hook to run. For a route or validation error, `onError` records the failure and `onAfterResponse` runs cleanup. The error overrides `skipInferdiDispose`, while `autoDispose` still applies.
 
 Use `setupScope` for values needed before validation. Use `setupValidatedScope` for values derived from validated body, query, params, headers, or cookies.
 
@@ -132,4 +137,6 @@ app.get('/events', (context) => {
 })
 ```
 
-`skipInferdiDispose` suppresses only successful cleanup. Error paths still dispose.
+A failure in either setup hook closes the unfinished scope before application error handling, including with manual disposal configured. In validated setup each plugin sees its own scope, even when keys coincide. A single literal key guarantees the slot. Dynamic keys expose optional slots. Choose a key outside Elysia’s context fields and the reserved keys `phase`, `error`, `__proto__`, `constructor` and `prototype`. Register the plugin before a response-producing `onError` so it can observe route errors that override skip.
+
+Use TypeScript 5.4 or later for Elysia’s native route inference.

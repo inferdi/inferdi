@@ -1,0 +1,28 @@
+{
+  "route": "/reference/manifesto",
+  "anchors": {
+    "inferdi-core-architectural-manifesto": "/reference/manifesto#inferdi-manifesto",
+    "_1-philosophy-and-promise": "/reference/manifesto#inferdi-manifesto",
+    "mission": "/reference/manifesto#_1-type-safety-by-design",
+    "value-proposition": "/guide/why-inferdi#why-inferdi",
+    "_2-non-negotiable-pillars": "/reference/manifesto#inferdi-manifesto",
+    "_2-1-type-safety-end-to-end": "/reference/manifesto#_1-type-safety-by-design",
+    "_2-2-zero-decorators-zero-reflect-metadata": "/reference/manifesto#_2-explicit-over-implicit",
+    "_2-3-lifetime-is-a-type": "/core/type-safety#lifetime-in-the-type",
+    "_2-3-1-async-mode-is-type-state": "/core/async-dependencies#resolve-and-propagate",
+    "_2-3-2-scope-readiness-is-type-state": "/core/scope-inputs#requirements-follow-the-graph",
+    "_2-3-3-modules-are-requirement-contracts": "/core/modules#named-modules",
+    "_2-4-the-resolve-hot-path-stays-small": "/reference/manifesto#_4-performance-is-an-architectural-property",
+    "_2-5-zero-runtime-dependencies": "/reference/manifesto#_4-performance-is-an-architectural-property",
+    "_2-6-disposal-is-ownership-enforcement": "/core/scopes#ownership",
+    "_3-pr-filter": "/reference/manifesto#inferdi-manifesto",
+    "_4-strict-control-checklist": "/reference/manifesto#inferdi-manifesto",
+    "hot-path-and-runtime-shape": "/reference/manifesto#_4-performance-is-an-architectural-property",
+    "type-system": "/core/type-safety#type-safety",
+    "dependencies-and-build": "/reference/manifesto#_4-performance-is-an-architectural-property",
+    "lifecycle-and-disposal": "/core/scopes#disposal-protocol",
+    "escape-hatches-and-dynamic-use": "/reference/manifesto#_6-strict-within-clear-boundaries",
+    "_5-conscious-trade-offs": "/reference/manifesto#_6-strict-within-clear-boundaries",
+    "_6-non-goals": "/reference/manifesto#_6-strict-within-clear-boundaries"
+  }
+}

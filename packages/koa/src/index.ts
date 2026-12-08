@@ -30,6 +30,7 @@
  * @module
  */
 
+// @ts-types="npm:@types/koa@^3.0.0"
 import type {
   Context,
   DefaultContext,
@@ -76,6 +77,13 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
 export type InferdiScopeOf<Root extends InferdiRoot> =
   ReturnType<Root['createScope']>
 
+// A single literal guarantees a property. A dynamic key only reserves possibilities.
+type KeyChoices<Key extends string> = { [K in Key]: Record<K, never> }[Key]
+type ScopeSlot<Scope, Key extends string> =
+  [keyof KeyChoices<Key>] extends [never] ? Partial<Record<Key, Scope>>
+    : {} extends KeyChoices<Key> ? Partial<Record<Key, Scope>>
+      : Record<Key, Scope>
+
 /**
  * Koa state fragment that exposes a concrete scope under a state key.
  *
@@ -85,9 +93,10 @@ export type InferdiScopeOf<Root extends InferdiRoot> =
 export type InferdiKoaState<
   Scope extends InferdiScope,
   Key extends string = 'di',
-> = {
-  [P in Key]: Scope
-}
+> = ScopeSlot<Scope, Key>
+
+type ExposedState<State, Scope extends InferdiScope, Key extends string> =
+  State extends unknown ? Omit<State, Key> & InferdiKoaState<Scope, Key> : never
 
 /**
  * Koa context with a concrete InferDI request scope present on `ctx.state`.
@@ -103,9 +112,25 @@ export type InferdiKoaContext<
   Scope extends InferdiScope,
   Key extends string = 'di',
 > = ParameterizedContext<
-  StateT & InferdiKoaState<Scope, Key>,
+  ExposedState<StateT, Scope, Key>,
   ContextT
 >
+
+type IncompatibleSlot<State, Scope extends InferdiScope, Key extends string> =
+  State extends object ? {
+    [K in Key & keyof State]: Scope extends State[K] ? never : K
+  }[Key & keyof State] : never
+
+type CheckSlot<State, Scope extends InferdiScope, Key extends string> =
+  [IncompatibleSlot<State, Scope, Key>] extends [never] ? unknown : {
+    readonly 'InferDI scope is incompatible with the existing Koa state key':
+      IncompatibleSlot<State, Scope, Key>
+  }
+
+type CreateScope<Root, Scope, StateT, ContextT> = (
+  root: Root,
+  context: ParameterizedContext<StateT, ContextT>
+) => MaybePromise<Scope>
 
 /**
  * Options for {@link inferdiKoa}.
@@ -116,13 +141,13 @@ export type InferdiKoaContext<
  * @template Key     - The `ctx.state` key.
  * @template Scope   - The per-request scope type.
  */
-export interface InferdiKoaOptions<
+export type InferdiKoaOptions<
   Root extends InferdiRoot,
   StateT = DefaultState,
   ContextT = DefaultContext,
   Key extends string = 'di',
   Scope extends InferdiScope = InferdiScopeOf<Root>,
-> {
+> = {
   /** The root container. It is never disposed by this middleware. */
   readonly container: Root
   /** Koa `ctx.state` key. Defaults to `'di'`. */
@@ -131,17 +156,14 @@ export interface InferdiKoaOptions<
    * Overrides how a request scope is created. Defaults to
    * `root.createScope()`. May be async.
    */
-  readonly createScope?: (
-    root: Root,
-    context: ParameterizedContext<StateT, ContextT>
-  ) => MaybePromise<Scope>
+  readonly createScope?: CreateScope<Root, Scope, StateT, ContextT>
   /**
    * Optional hook to hydrate the freshly created scope before downstream
    * middleware can read it from `ctx.state`.
    */
   readonly setupScope?: (
     scope: Scope,
-    context: ParameterizedContext<StateT, ContextT>
+    context: InferdiKoaContext<StateT, ContextT, Scope, Key>
   ) => MaybePromise<void>
   /**
    * Overrides request-scope disposal. Defaults to `scope.dispose()`.
@@ -168,7 +190,9 @@ export interface InferdiKoaOptions<
     error: unknown,
     context: InferdiKoaContext<StateT, ContextT, Scope, Key>
   ) => MaybePromise<void>
-}
+} & (InferdiScopeOf<Root> extends Scope ? unknown : {
+  readonly createScope: CreateScope<Root, Scope, StateT, ContextT>
+})
 
 type TypedContext<
   StateT,
@@ -179,12 +203,64 @@ type TypedContext<
 
 const skippedContexts = new WeakSet<Context>()
 
+function assertScopeSlot(key: string, value: unknown): void {
+  if (value !== undefined && typeof (value as Partial<InferdiScope> | null)?.dispose !== 'function') {
+    throw new Error(`@inferdi/koa: request scope key "${key}" is occupied by a value without dispose(). Choose a different key.`)
+  }
+}
+
+function disposeDefaultScope(scope: InferdiScope): MaybePromise<void> {
+  return scope.dispose()
+}
+
 function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
   return (
     value !== null &&
     (typeof value === 'object' || typeof value === 'function') &&
     typeof (value as { then?: unknown }).then === 'function'
   )
+}
+
+const pendingSlotWork = new WeakMap<object, Map<string, Promise<unknown>>>()
+
+function inStateSlot<T>(
+  context: Context,
+  key: string,
+  run: () => T | PromiseLike<T>
+): T | Promise<T> {
+  const slots = pendingSlotWork.get(context)
+  const pending = slots?.get(key)
+  const result = pending === undefined ? run() : pending.then(run, run)
+  return isPromiseLike(result) ? trackSlotWork(context, key, result, slots) : result
+}
+
+function trackSlotWork<T>(
+  context: Context,
+  key: string,
+  result: PromiseLike<T>,
+  slots = pendingSlotWork.get(context)
+): Promise<T> {
+  const work = Promise.resolve(result)
+  const active = slots ?? new Map<string, Promise<unknown>>()
+  active.set(key, work)
+  if (slots === undefined) pendingSlotWork.set(context, active)
+  const release = () => {
+    if (active.get(key) !== work) return
+    active.delete(key)
+    if (active.size === 0) pendingSlotWork.delete(context)
+  }
+  void work.then(release, release)
+  return work
+}
+
+function restoreSlot<Key extends string>(
+  state: Record<Key, unknown>,
+  key: Key,
+  hadSlot: boolean,
+  previous: unknown
+): void {
+  if (hadSlot) state[key] = previous
+  else Reflect.deleteProperty(state, key)
 }
 
 function cleanupError(errors: unknown[]): unknown {
@@ -313,7 +389,7 @@ async function disposeAfterSetupFailure<
         context: TypedContext<StateT, ContextT, Scope, Key>
       ) => MaybePromise<void>)
     | undefined,
-  clearScope: () => void
+  clearScope: (() => void) | undefined
 ): Promise<never> {
   /*
    * Finding 2: surface only the original setup error. Cleanup failures during
@@ -332,7 +408,7 @@ async function disposeAfterSetupFailure<
   try {
     await disposing
   } finally {
-    clearScope()
+    clearScope?.()
   }
   emitUnhandledCleanupErrors(errors, context)
   throw setupError
@@ -373,7 +449,7 @@ export function inferdiKoa<
     'key'
   > & {
     readonly key?: 'di'
-  }
+  } & CheckSlot<StateT, Scope, 'di'>
 ): Middleware<StateT & InferdiKoaState<Scope, 'di'>, ContextT>
 
 /**
@@ -400,7 +476,7 @@ export function inferdiKoa<
 >(
   options: InferdiKoaOptions<Root, StateT, ContextT, Key, Scope> & {
     readonly key: Key
-  }
+  } & CheckSlot<StateT, Scope, Key>
 ): Middleware<StateT & InferdiKoaState<Scope, Key>, ContextT>
 
 export function inferdiKoa<
@@ -416,20 +492,20 @@ export function inferdiKoa<
   const key = (options.key ?? 'di') as Key
   const createScope = options.createScope
   const setupScope = options.setupScope
-  const disposeScope =
-    options.disposeScope ??
-    ((scope: Scope) => scope.dispose())
+  const disposeScope = options.disposeScope ?? disposeDefaultScope
   const autoDispose = options.autoDispose
   const onDisposeError = options.onDisposeError
 
   return async function inferdiKoaMiddleware(context, next) {
-    const setupContext = context as ParameterizedContext<StateT, ContextT>
+    const upstreamContext = context as ParameterizedContext<StateT, ContextT>
     const typedContext = context as TypedContext<
       StateT,
       ContextT,
       Scope,
       Key
     >
+    assertScopeSlot(key, (upstreamContext.state as Record<Key, unknown>)[key])
+
     /*
      * No-hook fast path: the default scope factory is synchronous, so skip the
      * wrapper indirection and the `isPromiseLike` probe a custom factory needs
@@ -438,61 +514,36 @@ export function inferdiKoa<
     if (createScope === undefined) {
       scope = root.createScope() as Scope
     } else {
-      const scopeResult = createScope(root, setupContext)
+      const scopeResult = createScope(root, upstreamContext)
       scope = isPromiseLike(scopeResult) ? await scopeResult : scopeResult
     }
-    const state = typedContext.state as Record<Key, unknown>
-    const hadStateKey = Object.prototype.hasOwnProperty.call(state, key)
-    const previousStateValue = state[key]
-    const clearScope = () => {
-      if (hadStateKey) {
-        state[key] = previousStateValue
-        return
-      }
-
-      Reflect.deleteProperty(state, key)
-    }
-
-    /*
-     * Expose the scope before `setupScope` so the setup-failure disposal hooks
-     * (`disposeScope` / `onDisposeError`) see the same `ctx.state[key]` their
-     * typed context promises. Nothing downstream runs until `next()`, so a
-     * half-built scope is never observable outside cleanup
-     */
-    try {
-      state[key] = scope
-    } catch (error) {
-      skippedContexts.delete(context)
-      await disposeAfterSetupFailure(
-        scope,
-        typedContext,
-        error,
-        disposeScope,
-        onDisposeError,
-        clearScope
-      )
-    }
-
-    if (setupScope !== undefined) {
+    let clearScope: (() => void) | undefined
+    // An enclosing terminal hook may fire during an asynchronous setup. Keep
+    // the slot until setup or its failure cleanup has settled.
+    function expose(): void | PromiseLike<void> {
       try {
-        const setupResult = setupScope(scope, setupContext)
-        if (isPromiseLike(setupResult)) {
-          await setupResult
-        }
-      } catch (error) {
-        skippedContexts.delete(context)
-        await disposeAfterSetupFailure(
-          scope,
-          typedContext,
-          error,
-          disposeScope,
-          onDisposeError,
-          clearScope
+        const state = typedContext.state as Record<Key, unknown>
+        const hadSlot = Object.hasOwn(state, key)
+        const previous = state[key]
+        // A custom factory can replace state or change the slot before exposure.
+        assertScopeSlot(key, previous)
+        state[key] = scope
+        clearScope = () => restoreSlot(state, key, hadSlot, previous)
+
+        const result = setupScope?.(scope, typedContext)
+        if (isPromiseLike(result)) return result.then(undefined, (error) =>
+          disposeAfterSetupFailure(scope, typedContext, error, disposeScope, onDisposeError, clearScope)
         )
+      } catch (error) {
+        return disposeAfterSetupFailure(scope, typedContext, error, disposeScope, onDisposeError, clearScope)
       }
     }
+    const setup = setupScope === undefined && pendingSlotWork.get(context)?.get(key) === undefined
+      ? expose()
+      : inStateSlot<void>(context, key, expose)
+    if (isPromiseLike(setup)) await setup
 
-    if (autoDispose === false && !context.res.destroyed) {
+    if (autoDispose === false && !context.res.destroyed && !context.res.writableFinished) {
       await next()
       return
     }
@@ -507,14 +558,7 @@ export function inferdiKoa<
     let routeFailed = false
     const response = context.res
 
-    const runCleanup = async (force: boolean) => {
-      if (disposed) return
-
-      disposed = true
-      // Other InferDI middleware instances must still observe request-wide ownership
-      const skipped = skippedContexts.has(context)
-      if (!force && !routeFailed && skipped) return
-
+    const cleanupWithPolicy = async (force: boolean) => {
       const errors: unknown[] = []
       let shouldDispose = force || autoDispose !== false
 
@@ -526,7 +570,7 @@ export function inferdiKoa<
             : autoDisposeResult !== false
         } catch (error) {
           shouldDispose = true
-          const handling = handleDisposeError(
+          const handling = handleDisposeError<StateT, ContextT, Scope, Key>(
             error,
             typedContext,
             onDisposeError,
@@ -554,6 +598,62 @@ export function inferdiKoa<
       emitUnhandledCleanupErrors(errors, context)
     }
 
+    const runCleanup = (force: boolean): void | PromiseLike<void> => {
+      if (disposed) return
+      disposed = true
+
+      // Keep the flag available to any other InferDI middleware on this request.
+      if (!force && !routeFailed && skippedContexts.has(context)) return
+
+      if (!force && autoDispose === false) return
+      if (disposeScope === disposeDefaultScope &&
+          typeof autoDispose !== 'function' && onDisposeError === undefined) {
+        return cleanup(force)
+      }
+
+      const state = typedContext.state as Record<Key, unknown>
+      const active = pendingSlotWork.get(context)
+      if (state[key] === scope && active?.get(key) === undefined) {
+        const result = cleanup(force)
+        return isPromiseLike(result) ? trackSlotWork(context, key, result, active) : result
+      }
+
+      return inStateSlot(context, key, () => {
+        // Preserve the published value after a shadowed scope finishes cleanup.
+        const state = typedContext.state as Record<Key, unknown>
+        const visible = state[key]
+        if (visible === scope) return cleanup(force)
+        const hadSlot = Object.hasOwn(state, key)
+        state[key] = scope
+        const restoreVisible = () => restoreSlot(state, key, hadSlot, visible)
+        const result = cleanup(force)
+        if (isPromiseLike(result)) return Promise.resolve(result).finally(restoreVisible)
+        restoreVisible()
+      })
+    }
+
+    function cleanup(force: boolean): void | PromiseLike<void> {
+      if (typeof autoDispose === 'function' || onDisposeError !== undefined) {
+        return cleanupWithPolicy(force)
+      }
+
+      try {
+        const disposing = disposeScope(scope, typedContext)
+        if (isPromiseLike(disposing)) {
+          return disposing.then(undefined, (error) => emitAppError(error, context))
+        }
+      } catch (error) {
+        emitAppError(error, context)
+      }
+    }
+
+    // An async setup hook can finish the raw response before we attach.
+    if (response.writableFinished) {
+      const disposing = runCleanup(false)
+      if (isPromiseLike(disposing)) await disposing
+      return
+    }
+
     /*
      * One shared completion handler, attached with `on` rather than `once`: it
      * removes both listeners on the first event, so each request avoids the two
@@ -564,12 +664,12 @@ export function inferdiKoa<
     const onComplete = () => {
       response.removeListener('finish', onComplete)
       response.removeListener('close', onComplete)
-      // `runCleanup` handles lifecycle errors itself; this is a final bug guard
-      /* v8 ignore start */
-      void runCleanup(false).then(undefined, (error) => {
-        emitAppError(error, context)
-      })
-      /* v8 ignore stop */
+      const disposing = runCleanup(false)
+      if (isPromiseLike(disposing)) disposing.then(
+        undefined,
+        /* v8 ignore next -- runCleanup handles user failures */
+        (error) => emitAppError(error, context)
+      )
     }
 
     try {
@@ -578,7 +678,6 @@ export function inferdiKoa<
     } catch (error) {
       response.removeListener('finish', onComplete)
       response.removeListener('close', onComplete)
-      skippedContexts.delete(context)
       await disposeAfterSetupFailure(
         scope,
         typedContext,
@@ -595,11 +694,11 @@ export function inferdiKoa<
      * the listeners above missed it; `destroyed` is true iff that already
      * happened, so dispose now instead of leaking the scope
      */
-    if (response.destroyed) {
+    if (response.writableFinished || response.destroyed) {
       response.removeListener('finish', onComplete)
       response.removeListener('close', onComplete)
       try {
-        await runCleanup(true)
+        await runCleanup(!response.writableFinished)
       } catch (error) {
         /* v8 ignore start -- runCleanup sinks its own errors; final bug guard */
         emitAppError(error, context)

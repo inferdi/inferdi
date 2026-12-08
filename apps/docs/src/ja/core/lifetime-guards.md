@@ -8,7 +8,7 @@ InferDI には 3 つのライフタイムがあります:
 | `scoped`    | 子スコープごとに 1 回  | 子スコープ    | あり        |
 | `transient` | 解決のたびに        | キャッシュしない | なし        |
 
-`scoped` キーは `createScope()` が返した子コンテナから解決してください。デフォルトのチェック付き契約は、ルートコンテナからの解決を拒否します。
+`scoped` サービスは `createScope()` が返す子スコープから解決します。ルートから読むと開発ランタイムは `SCOPE_REQUIRED` を報告します。子孫スコープが開いている間も、親や中間のスコープは空いているキーを登録できます。
 
 ## ライフタイムのルール
 
@@ -31,14 +31,10 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-どのランタイム契約でも、この登録は TypeScript によって拒否されます。デフォルトのチェック付き契約では、キャストが型システムを回避した場合でも、同じ形がランタイムで拒否されます。
+開発用ランタイムは同じツリー内の同期的な循環とライフタイム違反を検査します。キャッシュ済みの短命なサービスも対象です。宣言的な async サービスは `getAsync()` で解決してください。
 
 宣言したスコープ入力は scoped 依存として扱われます。request、認証コンテキスト、tenant、job payload を読む利用者は `scoped` または `transient` で登録してください。singleton 利用者はコンパイル時に拒否されます。詳しくは[スコープ入力](./scope-inputs)を参照してください。
 
 <!-- Preserve deep links from before the container-option sections moved -->
 <h6 id="既定の実行時チェック" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
 <h6 id="fast-true" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
-
-これらのランタイムチェックを行うかどうかはコンテナ契約で決まります。デフォルト契約と
-fast 契約の正確な動作は[コンテナオプション](../reference/api#コンテナオプション)を
-参照してください。

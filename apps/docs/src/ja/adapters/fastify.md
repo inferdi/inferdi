@@ -5,7 +5,7 @@
 ## インストール
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/fastify fastify
+pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ```
 
 ```ts
@@ -33,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 const app = Fastify()
@@ -58,7 +59,7 @@ declare module 'fastify' {
 
 await app.register(inferdiFastify, {
   container: root,
-  createScope: (_root, request) => openRequestScope(request),
+  createScope: (_root: RootContainer, request: FastifyRequest) => openRequestScope(request),
   disposeRootOnClose: true
 })
 
@@ -106,7 +107,7 @@ app.get('/health', async function () {
 - セットアップの失敗は、構築途中のスコープを破棄し、元のセットアップエラーのみを表面化します。
 - クリーンアップフックは、実行中に `request.di` を参照します。
 - 失敗したリクエストは `skipInferdiDispose` を無視し、`autoDispose` に従いつつ、それでもスコープを破棄します。
-- クライアント中断のクリーンアップは、スコープが公開された後に `onRequestAbort` で実行されます。
+- レスポンスが完了する前にクライアントが切断すると、ネイティブレスポンスの `close` イベントでクリーンアップします。セットアップ中なら、その終了後にルートへ渡さずスコープを破棄します。
 - ルートの破棄エラーは、`disposeRootOnClose` が有効な場合にのみ `fastify.close()` を通じて伝播します。
 
 `autoDispose: false` または述語が `false` を返す場合、レスポンス完了や接続中断の処理後も `request.di` は利用でき、アプリケーション側で保持したスコープを破棄できます。

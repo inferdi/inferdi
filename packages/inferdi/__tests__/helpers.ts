@@ -1,4 +1,12 @@
-import type {Lazy} from '../src/Container'
+import {Container as Production, type Lazy} from '../src/production'
+import {Container as Development} from '../src/development'
+
+export type RuntimeConstructor = new () => Production<Record<never, never>, true, false>
+
+export const runtimes: ReadonlyArray<readonly [string, RuntimeConstructor]> = [
+  ['production', Production],
+  ['development', Development]
+]
 
 /*
  * Resource mocks for teardown tests. Each instance carries its own counters
@@ -28,7 +36,7 @@ export class TrackablePlain {
 
 /*
  * Plain .dispose() returning a Promise. Needed for the sync-misuse test:
- * [Symbol.dispose]() must record the misuse SYNCHRONOUSLY and swallow unhandledRejection
+ * Development reports misuse synchronously. Both runtimes observe started cleanup.
  */
 export class TrackableAsyncPlain {
   public disposeCalls = 0

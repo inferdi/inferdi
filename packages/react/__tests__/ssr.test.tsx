@@ -2,10 +2,15 @@ import {Suspense, act} from 'react'
 import {hydrateRoot} from 'react-dom/client'
 import {renderToString} from 'react-dom/server'
 import {describe, expect, it, vi} from 'vitest'
-import {Container} from '@inferdi/inferdi'
+import {Container as ProductionContainer} from '@inferdi/inferdi/production'
+import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
 import {inferdiReact} from '../src/index'
+import {inferdiReactScope} from '../src/scopes.ts'
 
-describe('@inferdi/react server rendering', () => {
+describe.each([
+  {runtime: 'production', Container: ProductionContainer},
+  {runtime: 'development', Container: DevelopmentContainer}
+])('@inferdi/react server rendering ($runtime)', ({Container}) => {
   it('renders external providers and leaves their lifetime to the request owner', () => {
     const scope = new Container().registerValue('requestId', 'server-request')
     const dispose = vi.spyOn(scope, 'dispose')
@@ -37,7 +42,7 @@ describe('@inferdi/react server rendering', () => {
     const parent = new Container()
     const ParentDI = inferdiReact<typeof parent>()
     const createScope = vi.fn(() => new Container())
-    const ChildDI = ParentDI.createScope({createScope})
+    const ChildDI = inferdiReactScope(ParentDI, {createScope})
 
     const html = renderToString(
       <ParentDI.Provider container={parent}>
@@ -70,7 +75,7 @@ describe('@inferdi/react server rendering', () => {
     const parent = new Container()
     const ParentDI = inferdiReact<typeof parent>()
     const createScope = vi.fn(() => new Container().registerValue('message', 'client'))
-    const ChildDI = ParentDI.createScope({createScope})
+    const ChildDI = inferdiReactScope(ParentDI, {createScope})
     function Child() {
       return <span>{ChildDI.useService('message')}</span>
     }

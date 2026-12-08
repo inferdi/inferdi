@@ -76,6 +76,12 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
 export type InferdiScopeOf<Root extends InferdiRoot> =
   ReturnType<Root['createScope']>
 
+type CreateScope<Root, Scope> = (
+  root: Root,
+  request: FastifyRequest,
+  reply: FastifyReply
+) => MaybePromise<Scope>
+
 /**
  * Options for the default (scoped) mode: one request scope per request,
  * decorated on `request.di` and disposed in `onResponse`.
@@ -95,11 +101,7 @@ export type ScopedOptions<
    * Overrides how a per-request scope is created. Defaults to
    * `root.createScope()`. May be async.
    */
-  readonly createScope?: (
-    root: Root,
-    request: FastifyRequest,
-    reply: FastifyReply
-  ) => MaybePromise<Scope>
+  readonly createScope?: CreateScope<Root, Scope>
   /**
    * Optional hook to populate the freshly created scope (e.g. seed request
    * context) before it is exposed on `request.di`. Runs in `onRequest`; a
@@ -140,8 +142,10 @@ export type ScopedOptions<
    * Enabling it requires the root to be disposable: when `Root` has no
    * `dispose()`, this narrows to `false` so `true` is a compile error.
    */
-  readonly disposeRootOnClose?: Root extends InferdiScope ? boolean : false
-}
+  readonly disposeRootOnClose?: [Root] extends [InferdiScope] ? boolean : false
+} & (InferdiScopeOf<Root> extends Scope ? unknown : {
+  readonly createScope: CreateScope<Root, Scope>
+})
 
 /**
  * Options for root-only mode (`scopePerRequest: false`): the plugin decorates
@@ -174,7 +178,7 @@ export type RootOnlyOptions<
    * Enabling it requires the root to be disposable: when `Root` has no
    * `dispose()`, this narrows to `false` so `true` is a compile error.
    */
-  readonly disposeRootOnClose?: Root extends InferdiScope ? boolean : false
+  readonly disposeRootOnClose?: [Root] extends [InferdiScope] ? boolean : false
 }
 
 /**
@@ -208,8 +212,7 @@ type DecoratedRequest<Scope extends InferdiScope> = FastifyRequest & {
 type RequestState = {
   readonly reply: FastifyReply
   scope: BaseScope | null
-  exposed: boolean
-  aborted: boolean
+  responseEnded: boolean
   routeFailed: boolean
 }
 
@@ -272,6 +275,11 @@ export type InferdiFastifyPlugin = <
 ) => Promise<void>
 
 const skippedRequests = new WeakSet<FastifyRequest>()
+
+function hookError(error: unknown): Error {
+  // Fastify treats a falsy callback argument as success.
+  return error ? error as Error : new Error('InferDI Fastify scope setup failed', {cause: error})
+}
 
 function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
   return (
@@ -355,7 +363,7 @@ function logRequestCleanupErrors(
  * boundary (background work that disposes the scope itself later). The plugin
  * disposes the request scope in `onResponse`, which Fastify runs after the
  * response is sent; calling this suppresses that disposal for the current
- * request only. It also suppresses the `onRequestAbort` disposal, so a route
+ * request only. It also suppresses disposal on connection close, so a route
  * that takes ownership keeps it even if the client aborts.
  *
  * @param request - The current Fastify request.
@@ -392,54 +400,62 @@ async function inferdiFastifyPlugin(
   const onDisposeError = options.onDisposeError
   /*
    * `autoDispose: true` is the default-disposal semantics, so it stays on the
-   * synchronous fast path alongside an omitted `autoDispose`. Only a `false`
-   * value, a predicate, a custom `disposeScope`, or an `onDisposeError` sink
-   * require the `disposeCustom` path
+   * synchronous fast path alongside an omitted `autoDispose`. Only a disabled or custom policy or custom cleanup hooks need
+   * the `disposeCustom` path
    */
   const useDefaultDisposePath =
     options.disposeScope === undefined &&
     (options.autoDispose === undefined || options.autoDispose === true) &&
     options.onDisposeError === undefined
 
-  const requestStates = new WeakMap<FastifyRequest, RequestState>()
+  const requestStates = new WeakMap<FastifyReply['raw'], RequestState>()
 
-  function createRequestState(
-    request: FastifyRequest,
-    reply: FastifyReply
-  ): RequestState {
+  function createRequestState(reply: FastifyReply): RequestState {
     const state: RequestState = {
       reply,
       scope: null,
-      exposed: false,
-      aborted: false,
+      responseEnded: false,
       routeFailed: false
     }
-    requestStates.set(request, state)
+    requestStates.set(reply.raw, state)
+    reply.raw.on('close', onResponseClose)
     return state
   }
 
-  /*
-   * Clears only the double-dispose guard. `onResponse` / `onRequestAbort` key on
-   * `state.scope === null`, so clearing it up front makes a racing hook a no-op
-   * while `request.di` stays pointing at the scope for the cleanup hooks
-   */
-  function clearScopeGuard(state: RequestState): void {
-    state.scope = null
-    state.exposed = false
+  function forgetRequest(reply: FastifyReply): void {
+    requestStates.delete(reply.raw)
+    reply.raw.removeListener('close', onResponseClose)
+  }
+
+  // IncomingMessage can be complete when the client disconnects. Response
+  // close still fires in that case, before Fastify can run onResponse.
+  function onResponseClose(this: FastifyReply['raw']): void {
+    if (this.writableFinished) return
+    const state = requestStates.get(this)
+    /* v8 ignore start -- Native response events cannot reach this listener after it is removed with its state. */
+    if (state === undefined) {
+      return
+    }
+    /* v8 ignore stop */
+
+    state.responseEnded = true
+    if (state.scope !== null) {
+      // The response has closed. Cleanup already routes its errors to the sink.
+      disposeExposedScope(state, state.reply.request, state.scope)
+    }
   }
 
   fastify.decorateRequest('di', null)
 
   if (options.createScope === undefined && options.setupScope === undefined) {
     fastify.addHook('onRequest', (request, reply, done) => {
-      const state = createRequestState(request, reply)
+      const state = createRequestState(reply)
       try {
         state.scope = root.createScope()
-        state.exposed = true
         ;(request as DecoratedRequest<BaseScope>).di = state.scope
       } catch (error) {
-        requestStates.delete(request)
-        done(error as Error)
+        forgetRequest(state.reply)
+        done(hookError(error))
         return
       }
       done()
@@ -467,13 +483,6 @@ async function inferdiFastifyPlugin(
        * handlers — they must never observe a half-built or disposed scope
        */
       ;(request as DecoratedRequest<BaseScope>).di = scope
-      clearScopeGuard(state)
-      /*
-       * Drop any manual-ownership marker: the half-built scope is always disposed
-       * here regardless of `skipInferdiDispose`, matching the other adapters
-       */
-      skippedRequests.delete(request)
-
       const errors: unknown[] = []
       const disposing = disposeWithErrors(
         scope,
@@ -486,7 +495,7 @@ async function inferdiFastifyPlugin(
       const finalize = () => {
         ;(request as DecoratedRequest<BaseScope>).di = null
         logRequestCleanupErrors(errors, request)
-        requestStates.delete(request)
+        forgetRequest(state.reply)
       }
       if (isPromiseLike(disposing)) {
         return disposing.then(finalize)
@@ -496,29 +505,31 @@ async function inferdiFastifyPlugin(
     }
 
     const finishSetupFailure = (
+      scope: BaseScope,
       state: RequestState,
       request: FastifyRequest,
       setupError: unknown,
       done: (error?: Error) => void
     ): void => {
-      const disposing = disposeUnexposedScope(state, request, state.scope!)
+      const disposing = disposeUnexposedScope(state, request, scope)
       if (isPromiseLike(disposing)) {
         disposing.then(() => {
-          done(setupError as Error)
+          done(hookError(setupError))
         })
         return
       }
 
-      done(setupError as Error)
+      done(hookError(setupError))
     }
 
-    const finishAbortedBeforeExposure = (
+    const finishEndedBeforeExposure = (
+      scope: BaseScope,
       state: RequestState,
       request: FastifyRequest,
       done: (error?: Error) => void
     ): void => {
-      const disposing = disposeUnexposedScope(state, request, state.scope!)
-      const error = new Error(
+      const disposing = disposeUnexposedScope(state, request, scope)
+      const error = state.reply.sent ? undefined : new Error(
         'InferDI Fastify request aborted before the request scope was exposed'
       )
 
@@ -532,54 +543,49 @@ async function inferdiFastifyPlugin(
       done(error)
     }
 
+    const exposeAfterSetup = (
+      scope: BaseScope,
+      state: RequestState,
+      request: FastifyRequest,
+      done: (error?: Error) => void
+    ): void => {
+      if (state.responseEnded) {
+        finishEndedBeforeExposure(scope, state, request, done)
+        return
+      }
+      state.scope = scope
+      ;(request as DecoratedRequest<BaseScope>).di = scope
+      done()
+    }
+
     const finishSetup = (
       scope: BaseScope,
       state: RequestState,
       request: FastifyRequest,
-      reply: FastifyReply,
       done: (error?: Error) => void
     ): void => {
-      state.scope = scope
-
-      if (state.aborted) {
-        finishAbortedBeforeExposure(state, request, done)
-        return
-      }
-
-      if (setupScope === undefined) {
-        state.exposed = true
-        ;(request as DecoratedRequest<BaseScope>).di = scope
-        done()
+      if (state.responseEnded || setupScope === undefined) {
+        exposeAfterSetup(scope, state, request, done)
         return
       }
 
       let setupResult: MaybePromise<void>
       try {
-        setupResult = setupScope(scope, request, reply)
+        setupResult = setupScope(scope, request, state.reply)
       } catch (error) {
-        finishSetupFailure(state, request, error, done)
+        finishSetupFailure(scope, state, request, error, done)
         return
       }
 
       if (isPromiseLike(setupResult)) {
         setupResult.then(
-          () => {
-            if (state.aborted) {
-              finishAbortedBeforeExposure(state, request, done)
-              return
-            }
-            state.exposed = true
-            ;(request as DecoratedRequest<BaseScope>).di = scope
-            done()
-          },
-          (error) => finishSetupFailure(state, request, error, done)
+          () => exposeAfterSetup(scope, state, request, done),
+          (error) => finishSetupFailure(scope, state, request, error, done)
         )
         return
       }
 
-      state.exposed = true
-      ;(request as DecoratedRequest<BaseScope>).di = scope
-      done()
+      exposeAfterSetup(scope, state, request, done)
     }
 
     /*
@@ -588,82 +594,41 @@ async function inferdiFastifyPlugin(
      * mirroring the disposal fast path
      */
     fastify.addHook('onRequest', (request, reply, done) => {
-      const state = createRequestState(request, reply)
+      const state = createRequestState(reply)
       let scopeResult: MaybePromise<BaseScope>
       try {
         scopeResult = createScope(root, request, reply)
       } catch (error) {
-        requestStates.delete(request)
-        done(error as Error)
+        forgetRequest(state.reply)
+        done(hookError(error))
         return
       }
 
       if (isPromiseLike(scopeResult)) {
         scopeResult.then(
-          (scope) => finishSetup(scope, state, request, reply, done),
+          (scope) => finishSetup(scope, state, request, done),
           (error) => {
-            requestStates.delete(request)
-            done(error as Error)
+            forgetRequest(state.reply)
+            done(hookError(error))
           }
         )
         return
       }
 
-      finishSetup(scopeResult, state, request, reply, done)
+      finishSetup(scopeResult, state, request, done)
     })
   }
 
-  /*
-   * Stay synchronous when no scope hooks are configured: a sync `dispose()`
-   * finishes in the same tick and `done()` is called without scheduling a
-   * microtask
-   */
-  function disposeDefault(
-    scope: BaseScope,
-    request: FastifyRequest
-  ): void | PromiseLike<void> {
-    try {
-      const disposing = scope.dispose()
-      if (isPromiseLike(disposing)) {
-        return disposing.then(undefined, (error) => {
-          logRequestCleanupErrors([error], request)
-        })
-      }
-    } catch (error) {
-      logRequestCleanupErrors([error], request)
-    }
-  }
-
-  async function disposeCustom(
+  function disposeCustom(
     scope: BaseScope,
     request: FastifyRequest,
     reply: FastifyReply
-  ): Promise<boolean> {
+  ): boolean | PromiseLike<boolean> {
+    if (autoDispose === false) return false
+
     const errors: unknown[] = []
-    let shouldDispose = autoDispose !== false
-
-    if (typeof autoDispose === 'function') {
-      try {
-        const autoDisposeResult = autoDispose(request, reply)
-        shouldDispose = isPromiseLike(autoDisposeResult)
-          ? await autoDisposeResult !== false
-          : autoDisposeResult !== false
-      } catch (error) {
-        shouldDispose = true
-        const handling = handleDisposeError(
-          error,
-          request,
-          reply,
-          onDisposeError,
-          errors
-        )
-        if (isPromiseLike(handling)) {
-          await handling
-        }
-      }
-    }
-
-    if (shouldDispose) {
+    function dispose(shouldDispose: boolean): boolean | PromiseLike<boolean> {
+      if (!shouldDispose) return false
       const disposing = disposeWithErrors(
         scope,
         request,
@@ -673,38 +638,52 @@ async function inferdiFastifyPlugin(
         errors
       )
       if (isPromiseLike(disposing)) {
-        await disposing
+        return disposing.then(finish)
       }
+      return finish()
     }
 
-    logRequestCleanupErrors(errors, request)
-    return shouldDispose
+    function finish(): true {
+      logRequestCleanupErrors(errors, request)
+      return true
+    }
+
+    function policyFailed(error: unknown): boolean | PromiseLike<boolean> {
+      const handling = handleDisposeError(error, request, reply, onDisposeError, errors)
+      return isPromiseLike(handling) ? handling.then(() => dispose(true)) : dispose(true)
+    }
+
+    if (typeof autoDispose !== 'function') return dispose(true)
+    let decision: MaybePromise<boolean>
+    try {
+      decision = autoDispose(request, reply)
+      if (isPromiseLike(decision)) return decision.then(
+        (value) => dispose(value !== false),
+        policyFailed
+      )
+    } catch (error) {
+      return policyFailed(error)
+    }
+    return dispose(decision !== false)
   }
 
   function disposeExposedScope(
     state: RequestState,
     request: FastifyRequest,
-    scope: BaseScope
-  ): void | PromiseLike<void> {
+    scope: BaseScope,
+    done?: () => void
+  ): void {
     /*
      * Clear the double-dispose guard up front, but keep `request.di` pointing at
      * the scope so the cleanup hooks observe the same handle the request did
      * (Finding 1). Clear it after disposal, but preserve it under manual ownership
      */
-    clearScopeGuard(state)
+    state.scope = null
 
-    const skipped = skippedRequests.delete(request)
-    /*
-     * Finding 3: a failed request always disposes — `skipInferdiDispose` only
-     * suppresses successful response cleanup. On abort `routeFailed` stays
-     * `false`, so manual ownership is preserved there
-     */
-    if (!state.routeFailed && skipped) {
-      /*
-       * Manual ownership over a successful response: leave `request.di` set so
-       * application-owned cleanup can keep using it
-       */
-      requestStates.delete(request)
+    if (skippedRequests.has(request) && !state.routeFailed) {
+      // Manual ownership keeps the public request slot available.
+      forgetRequest(state.reply)
+      done?.()
       return
     }
 
@@ -712,26 +691,29 @@ async function inferdiFastifyPlugin(
       if (shouldDispose !== false) {
         ;(request as DecoratedRequest<BaseScope>).di = null
       }
-      requestStates.delete(request)
+      forgetRequest(state.reply)
+      done?.()
     }
 
-    const cleanup = useDefaultDisposePath
-      ? disposeDefault(scope, request)
-      : disposeCustom(scope, request, state.reply)
+    let shouldDispose: boolean | void = undefined
+    try {
+      const cleanup = useDefaultDisposePath
+        ? scope.dispose()
+        : disposeCustom(scope, request, state.reply)
 
-    if (isPromiseLike(cleanup)) {
-      return cleanup.then(
-        finalize,
-        /* v8 ignore next 4 -- disposeDefault/disposeCustom sink their own
-           errors; this is a final bug guard that never runs */
-        (error) => {
+      if (isPromiseLike<boolean | void>(cleanup)) {
+        void cleanup.then(finalize, (error) => {
           logRequestCleanupErrors([error], request)
           finalize()
-        }
-      )
+        })
+        return
+      }
+      shouldDispose = cleanup
+    } catch (error) {
+      logRequestCleanupErrors([error], request)
     }
 
-    finalize()
+    finalize(shouldDispose)
   }
 
   /*
@@ -740,69 +722,35 @@ async function inferdiFastifyPlugin(
    * before `onResponse`. The state is absent when the failure originated in the
    * `onRequest` scope hooks (which already deleted it); there is nothing to flag
    */
-  fastify.addHook('onError', (request, _reply, _error, done) => {
-    const state = requestStates.get(request)
+  fastify.addHook('onError', (_request, reply, _error, done) => {
+    const state = requestStates.get(reply.raw)
     if (state !== undefined) {
       state.routeFailed = true
     }
     done()
   })
 
-  fastify.addHook('onResponse', (request, _reply, done) => {
-    const state = requestStates.get(request)
-    if (state === undefined || state.scope === null) {
-      done()
-      return
-    }
-
-    const cleanup = disposeExposedScope(state, request, state.scope)
-    if (isPromiseLike(cleanup)) {
-      cleanup.then(() => done())
-      return
-    }
-
-    done()
-  })
-
-  /*
-   * `onResponse` does not run when a client aborts the connection before the
-   * response is sent, which would leak the request scope. `onRequestAbort`
-   * releases exposed scopes through the same disposal contract as `onResponse`.
-   * If abort happens while async `createScope` / `setupScope` is still in
-   * flight, the later continuation sees `state.aborted` and disposes the
-   * unexposed scope before completing the hook
-   */
-  fastify.addHook('onRequestAbort', (request, done) => {
-    const state = requestStates.get(request)
-    /* v8 ignore start -- Fastify runs onRequest before onRequestAbort, so the
-       state is absent only if the framework violates hook ordering */
+  fastify.addHook('onResponse', (request, reply, done) => {
+    const state = requestStates.get(reply.raw)
     if (state === undefined) {
       done()
       return
     }
-    /* v8 ignore stop */
 
-    if (state.scope === null) {
-      state.aborted = true
+    const scope = state.scope
+    if (scope === null) {
+      // Setup may have sent a response while it still owns the scope.
+      state.responseEnded = true
       done()
       return
     }
 
-    state.aborted = true
-    if (!state.exposed) {
-      done()
-      return
-    }
-
-    const cleanup = disposeExposedScope(state, request, state.scope)
-    if (isPromiseLike(cleanup)) {
-      cleanup.then(() => done())
-      return
-    }
-
-    done()
+    disposeExposedScope(state, request, scope, done)
   })
+
 }
+
+const pluginMetadata = {name: '@inferdi/fastify', fastify: '5.x'}
 
 /**
  * Fastify v5 plugin that wires an InferDI container into the request lifecycle.
@@ -812,7 +760,7 @@ async function inferdiFastifyPlugin(
  * in `onResponse`; disposal errors are routed to `onDisposeError` or logged via
  * `request.log.error` and swallowed (the response is already sent). If the
  * client aborts before the response is sent — when `onResponse` never runs —
- * the scope is released in `onRequestAbort` instead. With `scopePerRequest:
+ * the scope is released when the underlying response closes. With `scopePerRequest:
  * false` it installs no request/response hooks and exposes only `app.di`.
  * Wrapped with `fastify-plugin`, so the decorators are visible to the
  * surrounding encapsulation context.
@@ -839,8 +787,13 @@ async function inferdiFastifyPlugin(
  */
 export const inferdiFastify = fp(
   inferdiFastifyPlugin as FastifyPluginAsync<BaseOptions>,
-  {
-    name: '@inferdi/fastify',
-    fastify: '5.x'
-  }
+  pluginMetadata
 ) as InferdiFastifyPlugin
+
+/** Builds a plugin with concrete scope types inferred from its options. */
+export function createInferdiFastifyPlugin<
+  Root extends InferdiRoot,
+  Scope extends InferdiScope = InferdiScopeOf<Root>
+>(options: InferdiFastifyOptions<Root, Scope>): FastifyPluginAsync {
+  return fp((async (app) => inferdiFastify<Root, Scope>(app, options)) satisfies FastifyPluginAsync, pluginMetadata)
+}

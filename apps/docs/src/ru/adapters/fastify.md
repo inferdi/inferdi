@@ -5,7 +5,7 @@
 ## Установка
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/fastify fastify
+pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ```
 
 ```ts
@@ -33,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 const app = Fastify()
@@ -58,7 +59,7 @@ declare module 'fastify' {
 
 await app.register(inferdiFastify, {
   container: root,
-  createScope: (_root, request) => openRequestScope(request),
+  createScope: (_root: RootContainer, request: FastifyRequest) => openRequestScope(request),
   disposeRootOnClose: true
 })
 
@@ -104,7 +105,7 @@ app.get('/health', async function () {
 - При ошибке настройки адаптер освобождает частично подготовленный скоуп и передаёт дальше только исходную ошибку.
 - Хуки очистки могут обращаться к `request.di` во время выполнения.
 - Если запрос завершился ошибкой, маркер `skipInferdiDispose` игнорируется; решение об очистке по-прежнему зависит от `autoDispose`.
-- Если клиент оборвал соединение после того, как скоуп стал доступен, очистка выполняется в `onRequestAbort`.
+- Если клиент отключился до завершения ответа, очистку запускает событие `close` нативного объекта ответа. Если setup ещё работает, адаптер освободит скоуп после его завершения без передачи в обработчик.
 - Ошибки освобождения корневого контейнера передаются через `fastify.close()` только при включённом `disposeRootOnClose`.
 
 При `autoDispose: false` или предикате, возвращающем `false`, `request.di` остаётся доступным после обработки ответа или обрыва соединения: приложение может освободить сохранённый скоуп самостоятельно.

@@ -128,8 +128,8 @@ const pageSummary = async (relativePath: string, fallback: string) => {
 const enNav: DefaultTheme.NavItem[] = [
   { text: 'Guide', link: '/guide/why-inferdi' },
   { text: 'Performance', link: '/guide/performance' },
-  { text: 'Adapters', link: '/adapters/' },
-  { text: '6.1.1', items: [
+  { text: 'Adapters', link: '/adapters/', activeMatch: '^/adapters(?:/|$)' },
+  { text: '7.0.0', items: [
       { text: 'Migration', link: '/reference/migration' },
     ],
   },
@@ -138,8 +138,8 @@ const enNav: DefaultTheme.NavItem[] = [
 const ruNav: DefaultTheme.NavItem[] = [
   { text: 'Руководство', link: '/ru/guide/why-inferdi' },
   { text: 'Производительность', link: '/ru/guide/performance' },
-  { text: 'Адаптеры', link: '/ru/adapters/' },
-  { text: '6.1.1', items: [
+  { text: 'Адаптеры', link: '/ru/adapters/', activeMatch: '^/ru/adapters(?:/|$)' },
+  { text: '7.0.0', items: [
       { text: 'Миграция', link: '/ru/reference/migration' },
     ],
   },
@@ -148,8 +148,8 @@ const ruNav: DefaultTheme.NavItem[] = [
 const zhNav: DefaultTheme.NavItem[] = [
   { text: '指南', link: '/zh/guide/why-inferdi' },
   { text: '性能', link: '/zh/guide/performance' },
-  { text: '适配器', link: '/zh/adapters/' },
-  { text: '6.1.1', items: [
+  { text: '适配器', link: '/zh/adapters/', activeMatch: '^/zh/adapters(?:/|$)' },
+  { text: '7.0.0', items: [
       { text: '迁移', link: '/zh/reference/migration' },
     ],
   },
@@ -158,8 +158,8 @@ const zhNav: DefaultTheme.NavItem[] = [
 const jaNav: DefaultTheme.NavItem[] = [
   { text: 'ガイド', link: '/ja/guide/why-inferdi' },
   { text: 'パフォーマンス', link: '/ja/guide/performance' },
-  { text: 'アダプター', link: '/ja/adapters/' },
-  { text: '6.1.1', items: [
+  { text: 'アダプター', link: '/ja/adapters/', activeMatch: '^/ja/adapters(?:/|$)' },
+  { text: '7.0.0', items: [
       { text: '移行', link: '/ja/reference/migration' },
     ],
   },
@@ -168,8 +168,8 @@ const jaNav: DefaultTheme.NavItem[] = [
 const esNav: DefaultTheme.NavItem[] = [
   { text: 'Guía', link: '/es/guide/why-inferdi' },
   { text: 'Rendimiento', link: '/es/guide/performance' },
-  { text: 'Adaptadores', link: '/es/adapters/' },
-  { text: '6.1.1', items: [
+  { text: 'Adaptadores', link: '/es/adapters/', activeMatch: '^/es/adapters(?:/|$)' },
+  { text: '7.0.0', items: [
       { text: 'Migración', link: '/es/reference/migration' },
     ],
   },
@@ -181,7 +181,8 @@ const enSidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Why InferDI', link: '/guide/why-inferdi' },
       { text: 'Installation', link: '/guide/installation' },
-      { text: 'Quick Start', link: '/guide/quick-start' }
+      { text: 'Quick Start', link: '/guide/quick-start' },
+      { text: 'Development and Production', link: '/guide/runtime-selection' }
     ]
   },
   {
@@ -214,7 +215,8 @@ const enSidebar: DefaultTheme.Sidebar = [
       { text: 'Hono', link: '/adapters/hono' },
       { text: 'Koa', link: '/adapters/koa' },
       { text: 'Express', link: '/adapters/express' },
-      { text: 'Elysia', link: '/adapters/elysia' },
+      { text: 'Elysia 1', link: '/adapters/elysia' },
+      { text: 'Elysia 2', link: '/adapters/elysia2' },
       {
         text: 'Examples',
         link: '/guide/examples',
@@ -250,7 +252,8 @@ const ruSidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Зачем InferDI', link: '/ru/guide/why-inferdi' },
       { text: 'Установка', link: '/ru/guide/installation' },
-      { text: 'Быстрый старт', link: '/ru/guide/quick-start' }
+      { text: 'Быстрый старт', link: '/ru/guide/quick-start' },
+      { text: 'Development и production', link: '/ru/guide/runtime-selection' }
     ]
   },
   {
@@ -283,7 +286,8 @@ const ruSidebar: DefaultTheme.Sidebar = [
       { text: 'Hono', link: '/ru/adapters/hono' },
       { text: 'Koa', link: '/ru/adapters/koa' },
       { text: 'Express', link: '/ru/adapters/express' },
-      { text: 'Elysia', link: '/ru/adapters/elysia' },
+      { text: 'Elysia 1', link: '/ru/adapters/elysia' },
+      { text: 'Elysia 2', link: '/ru/adapters/elysia2' },
       {
         text: 'Примеры',
         link: '/ru/guide/examples',
@@ -319,7 +323,8 @@ const zhSidebar: DefaultTheme.Sidebar = [
     items: [
       { text: '为什么选择 InferDI', link: '/zh/guide/why-inferdi' },
       { text: '安装', link: '/zh/guide/installation' },
-      { text: '快速开始', link: '/zh/guide/quick-start' }
+      { text: '快速开始', link: '/zh/guide/quick-start' },
+      { text: '开发版与生产版', link: '/zh/guide/runtime-selection' }
     ]
   },
   {
@@ -352,7 +357,8 @@ const zhSidebar: DefaultTheme.Sidebar = [
       { text: 'Hono', link: '/zh/adapters/hono' },
       { text: 'Koa', link: '/zh/adapters/koa' },
       { text: 'Express', link: '/zh/adapters/express' },
-      { text: 'Elysia', link: '/zh/adapters/elysia' },
+      { text: 'Elysia 1', link: '/zh/adapters/elysia' },
+      { text: 'Elysia 2', link: '/zh/adapters/elysia2' },
       {
         text: '示例',
         link: '/zh/guide/examples',
@@ -388,7 +394,8 @@ const jaSidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'InferDI を選ぶ理由', link: '/ja/guide/why-inferdi' },
       { text: 'インストール', link: '/ja/guide/installation' },
-      { text: 'クイックスタート', link: '/ja/guide/quick-start' }
+      { text: 'クイックスタート', link: '/ja/guide/quick-start' },
+      { text: '開発用と本番用のランタイム', link: '/ja/guide/runtime-selection' }
     ]
   },
   {
@@ -421,7 +428,8 @@ const jaSidebar: DefaultTheme.Sidebar = [
       { text: 'Hono', link: '/ja/adapters/hono' },
       { text: 'Koa', link: '/ja/adapters/koa' },
       { text: 'Express', link: '/ja/adapters/express' },
-      { text: 'Elysia', link: '/ja/adapters/elysia' },
+      { text: 'Elysia 1', link: '/ja/adapters/elysia' },
+      { text: 'Elysia 2', link: '/ja/adapters/elysia2' },
       {
         text: '例',
         link: '/ja/guide/examples',
@@ -457,7 +465,8 @@ const esSidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Por qué InferDI', link: '/es/guide/why-inferdi' },
       { text: 'Instalación', link: '/es/guide/installation' },
-      { text: 'Inicio rápido', link: '/es/guide/quick-start' }
+      { text: 'Inicio rápido', link: '/es/guide/quick-start' },
+      { text: 'Desarrollo y producción', link: '/es/guide/runtime-selection' }
     ]
   },
   {
@@ -490,7 +499,8 @@ const esSidebar: DefaultTheme.Sidebar = [
       { text: 'Hono', link: '/es/adapters/hono' },
       { text: 'Koa', link: '/es/adapters/koa' },
       { text: 'Express', link: '/es/adapters/express' },
-      { text: 'Elysia', link: '/es/adapters/elysia' },
+      { text: 'Elysia 1', link: '/es/adapters/elysia' },
+      { text: 'Elysia 2', link: '/es/adapters/elysia2' },
       {
         text: 'Ejemplos',
         link: '/es/guide/examples',
@@ -523,8 +533,8 @@ const esSidebar: DefaultTheme.Sidebar = [
 const deNav: DefaultTheme.NavItem[] = [
   { text: 'Leitfaden', link: '/de/guide/why-inferdi' },
   { text: 'Performance', link: '/de/guide/performance' },
-  { text: 'Adapter', link: '/de/adapters/' },
-  { text: '6.1.1', items: [
+  { text: 'Adapter', link: '/de/adapters/', activeMatch: '^/de/adapters(?:/|$)' },
+  { text: '7.0.0', items: [
       { text: 'Migration', link: '/de/reference/migration' }
     ]
   }
@@ -536,7 +546,8 @@ const deSidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Warum InferDI?', link: '/de/guide/why-inferdi' },
       { text: 'Installation', link: '/de/guide/installation' },
-      { text: 'Schnellstart', link: '/de/guide/quick-start' }
+      { text: 'Schnellstart', link: '/de/guide/quick-start' },
+      { text: 'Entwicklung und Produktion', link: '/de/guide/runtime-selection' }
     ]
   },
   {
@@ -569,7 +580,8 @@ const deSidebar: DefaultTheme.Sidebar = [
       { text: 'Hono', link: '/de/adapters/hono' },
       { text: 'Koa', link: '/de/adapters/koa' },
       { text: 'Express', link: '/de/adapters/express' },
-      { text: 'Elysia', link: '/de/adapters/elysia' },
+      { text: 'Elysia 1', link: '/de/adapters/elysia' },
+      { text: 'Elysia 2', link: '/de/adapters/elysia2' },
       {
         text: 'Beispiele',
         link: '/de/guide/examples',
@@ -602,8 +614,8 @@ const deSidebar: DefaultTheme.Sidebar = [
 const frNav: DefaultTheme.NavItem[] = [
   { text: 'Guide', link: '/fr/guide/why-inferdi' },
   { text: 'Performances', link: '/fr/guide/performance' },
-  { text: 'Adaptateurs', link: '/fr/adapters/' },
-  { text: '6.1.1', items: [
+  { text: 'Adaptateurs', link: '/fr/adapters/', activeMatch: '^/fr/adapters(?:/|$)' },
+  { text: '7.0.0', items: [
       { text: 'Migration', link: '/fr/reference/migration' }
     ]
   }
@@ -615,7 +627,8 @@ const frSidebar: DefaultTheme.Sidebar = [
     items: [
       { text: 'Pourquoi InferDI ?', link: '/fr/guide/why-inferdi' },
       { text: 'Installation', link: '/fr/guide/installation' },
-      { text: 'Démarrage rapide', link: '/fr/guide/quick-start' }
+      { text: 'Démarrage rapide', link: '/fr/guide/quick-start' },
+      { text: 'Développement et production', link: '/fr/guide/runtime-selection' }
     ]
   },
   {
@@ -648,7 +661,8 @@ const frSidebar: DefaultTheme.Sidebar = [
       { text: 'Hono', link: '/fr/adapters/hono' },
       { text: 'Koa', link: '/fr/adapters/koa' },
       { text: 'Express', link: '/fr/adapters/express' },
-      { text: 'Elysia', link: '/fr/adapters/elysia' },
+      { text: 'Elysia 1', link: '/fr/adapters/elysia' },
+      { text: 'Elysia 2', link: '/fr/adapters/elysia2' },
       {
         text: 'Exemples',
         link: '/fr/guide/examples',
@@ -905,7 +919,7 @@ export default defineConfig({
               name: 'InferDI',
               applicationCategory: 'DeveloperApplication',
               operatingSystem: 'Node.js, Bun, Deno, Browser, Edge runtimes',
-              softwareVersion: '6.1.1',
+              softwareVersion: '7.0.0',
               programmingLanguage: 'TypeScript',
               url: `${siteUrl}/`,
               downloadUrl: packageUrl,

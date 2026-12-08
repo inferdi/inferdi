@@ -179,7 +179,7 @@ type CoreOut =
       clockLazy: LazySpec<Clock, 'singleton'>
     }
 
-export const coreModule: Module<CoreIn, CoreOut> = (c) =>
+export const coreModule = ((c) =>
   c
     .registerClass('logger', Logger, ['config'])
     .registerAsyncFactory(
@@ -199,6 +199,7 @@ export const coreModule: Module<CoreIn, CoreOut> = (c) =>
      * for a singleton consumer
      */
     .registerClass('audit', AuditService, ['logger', 'clockLazy'], 'singleton')
+) satisfies Module<CoreIn, CoreOut>
 
 /*
  * ---------------------------------------------------------------------------

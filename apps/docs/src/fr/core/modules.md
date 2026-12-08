@@ -16,6 +16,29 @@ const appContainer = new Container()
 
 Les lambdas en ligne sont la forme la plus simple. Le type du conteneur est inféré au point d’appel et inclut les clés déjà enregistrées.
 
+Toutes les branches d’un module passé à `.use()` doivent enregistrer les mêmes clés de sortie. Les valeurs et les implémentations peuvent varier. Dans cet exemple, `fixture` est de type `boolean`. Si une branche omet `fixture`, TypeScript signale l’erreur sur l’appel à `.use()`.
+
+```ts
+const dev = new Container()
+  .registerValue('config', {env: 'test' as string})
+  .use((c) => c.get('config').env === 'test'
+    ? c.registerClass('mailer', MockMailer, []).registerValue('fixture', true)
+    : c.registerClass('mailer', RealMailer, []).registerValue('fixture', false))
+const fixture: boolean = dev.get('fixture')
+
+const base = new Container().registerValue('config', {env: 'test' as string})
+// @ts-expect-error
+base.use((c) => c.get('config').env === 'test'
+  ? c.registerClass('mailer', MockMailer, []).registerValue('fixture', true)
+  : c.registerClass('mailer', RealMailer, []))
+```
+
+Enregistre les services via la vue `ModuleContainer` et renvoie cette même vue de façon synchrone. Le développement signale `MODULE_RESULT` si le callback renvoie un autre objet. Les enregistrements déjà effectués restent en place. Le callback peut seulement exiger des propriétés disponibles sur `ModuleContainer`.
+
+Les exigences d’un module peuvent être plus générales que le graphe réel. Le callback reçoit un `ModuleContainer` pour résoudre des services et ajouter des enregistrements. Une factory à fermeture enregistrée dans le module reçoit un résolveur en lecture seule. Utilise le conteneur concret hors du callback pour appliquer des remplacements de test, créer des scopes et libérer les ressources. La vue du module et les résolveurs exposent uniquement leurs méthodes respectives à l’exécution. Une référence conservée après le callback garde cette interface.
+
+Lorsqu’un service peut prendre plusieurs formes, chaque variante réelle doit satisfaire une variante complète de l’exigence.
+
 ## Modules nommés
 
 Les modules réutilisables déclarent seulement leurs exigences et leurs résultats avec `Module<TRequirements, TProvides>`. Le graphe réel peut contenir d’autres enregistrements, qui sont conservés dans le résultat.
@@ -43,7 +66,9 @@ const app = new Container()
   .use(addMailer) // keeps config + metrics and adds mailer
 ```
 
-Le callback ne voit que `Container<TRequirements>`. Les exigences doivent correspondre au type du service, à la durée de vie exacte, au mode synchrone ou asynchrone, au mode différé géré et à la disponibilité des entrées de scope. Les sorties ne peuvent entrer en collision avec aucune clé réelle. Les exigences manquantes ou incompatibles et les collisions produisent des diagnostics nommés.
+Le callback ne voit que `ModuleContainer<TRequirements>`. Les exigences doivent correspondre au type du service, à la durée de vie exacte, au mode synchrone ou asynchrone, au mode différé géré et à la disponibilité des entrées de scope. Les sorties ne peuvent entrer en collision avec aucune clé réelle. Les exigences manquantes ou incompatibles et les collisions produisent des diagnostics nommés.
+
+Utilise `satisfies Module<Requirements, Provides>` sur le callback pour vérifier l’interface publiée et conserver les types inférés pour les remplacements en test. Une annotation `Module` explicite ou un appel à `.use<Requirements, Provides>()` publie les types utilisés pour lire les services fournis. Le remplacement de ces services en test exige le contrat inféré. Pour une entrée de scope, le module doit publier le type de valeur qu’il accepte.
 
 ## Imports dynamiques
 

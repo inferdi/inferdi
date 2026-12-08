@@ -1,6 +1,6 @@
 {
   "name": "@inferdi/inferdi",
-  "version": "6.1.1",
+  "version": "7.0.0",
   "description": "Zero-dependency, decorator-free, strictly typed DI container for TypeScript. Features scopes, lazy injection, lifetime guards, and explicit async teardown.",
   "keywords": [
     "typescript",
@@ -31,18 +31,50 @@
     "directory": "packages/inferdi"
   },
   "type": "module",
-  "main": "./dist/index.cjs",
-  "module": "./dist/index.js",
-  "types": "./dist/index.d.ts",
+  "main": "./dist/production.cjs",
+  "module": "./dist/production.js",
+  "types": "./dist/production.d.ts",
   "exports": {
     ".": {
       "import": {
-        "types": "./dist/index.d.ts",
-        "default": "./dist/index.js"
+        "types": "./dist/production.d.ts",
+        "development": "./dist/development.js",
+        "default": "./dist/production.js"
       },
       "require": {
-        "types": "./dist/index.d.cts",
-        "default": "./dist/index.cjs"
+        "types": "./dist/production.d.cts",
+        "development": "./dist/development.cjs",
+        "default": "./dist/production.cjs"
+      }
+    },
+    "./production": {
+      "import": {
+        "types": "./dist/production.d.ts",
+        "default": "./dist/production.js"
+      },
+      "require": {
+        "types": "./dist/production.d.cts",
+        "default": "./dist/production.cjs"
+      }
+    },
+    "./development": {
+      "import": {
+        "types": "./dist/development.d.ts",
+        "default": "./dist/development.js"
+      },
+      "require": {
+        "types": "./dist/development.d.cts",
+        "default": "./dist/development.cjs"
+      }
+    },
+    "./testing": {
+      "import": {
+        "types": "./dist/development.d.ts",
+        "default": "./dist/development.js"
+      },
+      "require": {
+        "types": "./dist/development.d.cts",
+        "default": "./dist/development.cjs"
       }
     },
     "./package.json": "./package.json"
@@ -68,7 +100,7 @@
     "test:watch": "vitest",
     "test:coverage": "vitest run --coverage",
     "test:consumer-types": "tsc --project tsconfig.consumer.json",
-    "test:package": "node ../../scripts/check-package.mjs",
+    "test:package": "node scripts/check-runtime-package.mjs",
     "test:types": "vitest --typecheck.enabled --run",
     "test:bundle-size": "node scripts/check-bundle-size.mjs",
     "bench": "vitest bench --run",

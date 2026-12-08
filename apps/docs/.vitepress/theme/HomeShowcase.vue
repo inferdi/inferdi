@@ -2,8 +2,11 @@
 import { computed } from 'vue'
 import { withBase } from 'vitepress'
 import { homeCopy } from './home-copy'
+import { data as benchmark } from './benchmark.data'
 
 const props = defineProps<{ locale: keyof typeof homeCopy }>()
+const singleton = benchmark.scenarios.find(({ id }) => id === 'hot-singleton')!
+  .rows.find(({ subject }) => subject === 'InferDI (production)')!.median!
 const copy = computed(() => homeCopy[props.locale])
 const link = (path: string) => withBase(`${props.locale === 'en' ? '' : `/${props.locale}`}/${path}`)
 </script>
@@ -32,8 +35,8 @@ const link = (path: string) => withBase(`${props.locale === 'en' ? '' : `/${prop
 
     <section class="home-proof" :aria-label="copy.performance">
       <div class="home-metrics">
-        <div><strong>&lt; 3 <span>KiB</span></strong><span>{{ copy.metrics[0] }}</span></div>
-        <a :href="link('guide/performance')"><strong>6.23 <span>ns</span></strong><span>{{ copy.metrics[1] }}</span></a>
+        <div><strong>3210 <span>B</span></strong><span>{{ copy.metrics[0] }}</span></div>
+        <a :href="link('guide/performance')"><strong>{{ singleton.toLocaleString(locale, { maximumFractionDigits: 3 }) }} <span>ns</span></strong><span>{{ copy.metrics[1] }}</span></a>
         <div><strong>0</strong><span>{{ copy.metrics[2] }}</span></div>
       </div>
     </section>
@@ -49,7 +52,7 @@ const link = (path: string) => withBase(`${props.locale === 'en' ? '' : `/${prop
           <a :href="withBase('/di-benchmarks.svg')">{{ copy.results }}</a>
         </object>
       </div>
-      <p class="home-measurement">{{ copy.chartNote }} <time datetime="2026-08-17">2026-08-17</time>.</p>
+      <p class="home-measurement">{{ copy.chartNote }} <time :datetime="benchmark.date">{{ benchmark.date }}</time>.</p>
     </section>
   </div>
 </template>

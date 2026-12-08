@@ -2,12 +2,12 @@
   "compilerOptions": {
     "target": "ES2022",
     "lib": ["ES2022", "DOM", "DOM.Iterable", "ESNext.Disposable"],
-    "module": "ESNext",
-    "moduleResolution": "Bundler",
+    "module": "Node16",
+    "moduleResolution": "Node16",
     "strict": true,
     "skipLibCheck": false,
     "types": ["react"],
     "noEmit": true
   },
-  "files": ["__tests__/consumer-dts.ts"]
+  "files": ["__tests__/consumer-dts.ts", "__tests__/consumer-dts.cts"]
 }

@@ -1,7 +1,7 @@
 name: Publish
 
 # Triggers on a semver tag like v1.0.1. The version embedded in the tag must
-# match every published package manifest — the `verify` job enforces this.
+# match every published package manifest — the publish job checks this before building.
 # GitHub does not evaluate `paths` filters for tag pushes, so `package-changes`
 # gates the publish jobs by comparing the current release tag with the previous
 # semver tag.
@@ -50,157 +50,35 @@ jobs:
             echo "changed=false" >> "$GITHUB_OUTPUT"
           fi
 
-  verify:
-    name: Verify versions
+  publish:
+    name: Validate and publish to npm and JSR
     needs: package-changes
     if: needs.package-changes.outputs.changed == 'true'
     runs-on: ubuntu-latest
-    outputs:
-      version: ${{ steps.check.outputs.version }}
+    permissions:
+      contents: read
+      id-token: write
+    env:
+      # Both registries need the core before its adapters.
+      RELEASE_PACKAGES: inferdi fastify hono koa express elysia elysia2 react
+      VERSION: ${{ github.ref_name }}
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
 
-      - id: check
-        name: Tag must match all package.json and jsr.json versions
+      - name: Match package versions to the release tag
         run: |
-          TAG="${GITHUB_REF#refs/tags/v}"
-          for MANIFEST in \
-            packages/inferdi/package.json \
-            packages/inferdi/jsr.json \
-            packages/fastify/package.json \
-            packages/fastify/jsr.json \
-            packages/hono/package.json \
-            packages/hono/jsr.json \
-            packages/koa/package.json \
-            packages/koa/jsr.json \
-            packages/express/package.json \
-            packages/express/jsr.json \
-            packages/elysia/package.json \
-            packages/elysia/jsr.json \
-            packages/react/package.json \
-            packages/react/jsr.json
-          do
-            VERSION=$(node -p "require('./$MANIFEST').version")
-            echo "tag=$TAG $MANIFEST=$VERSION"
-            if [ "$TAG" != "$VERSION" ]; then
-              echo "::error::Tag v$TAG does not match $MANIFEST version $VERSION"
-              exit 1
-            fi
+          version="${VERSION#v}"
+          for package in $RELEASE_PACKAGES; do
+            for manifest in package.json jsr.json; do
+              path="packages/$package/$manifest"
+              actual=$(node -p 'require(process.argv[1]).version' "./$path")
+              if [ "$actual" != "$version" ]; then
+                echo "::error::$VERSION does not match $path version $actual"
+                exit 1
+              fi
+            done
           done
-          echo "version=$TAG" >> "$GITHUB_OUTPUT"
-
-  publish-jsr:
-    name: Publish to JSR
-    needs: [package-changes, verify]
-    if: needs.package-changes.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-    # `id-token: write` is the OIDC permission JSR uses to bind this run to the
-    # publish event in its public transparency log — this is what earns the
-    # "Has provenance" score on jsr.io.
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
-
-      - run: corepack enable
-
-      - uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # v6.4.0
-        with:
-          node-version: '22'
-
-      - run: pnpm install --frozen-lockfile
-
-      - name: Publish @inferdi/inferdi ${{ needs.verify.outputs.version }} to JSR
-        working-directory: packages/inferdi
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if curl -fsSL "https://jsr.io/@inferdi/inferdi/meta.json" | grep -q "\"$VERSION\""; then
-            echo "::notice::@inferdi/inferdi@$VERSION already on JSR, skipping"
-          else
-            pnpm dlx jsr publish
-          fi
-
-      - name: Publish @inferdi/fastify ${{ needs.verify.outputs.version }} to JSR
-        working-directory: packages/fastify
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if curl -fsSL "https://jsr.io/@inferdi/fastify/meta.json" | grep -q "\"$VERSION\""; then
-            echo "::notice::@inferdi/fastify@$VERSION already on JSR, skipping"
-          else
-            pnpm dlx jsr publish
-          fi
-
-      - name: Publish @inferdi/hono ${{ needs.verify.outputs.version }} to JSR
-        working-directory: packages/hono
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if curl -fsSL "https://jsr.io/@inferdi/hono/meta.json" | grep -q "\"$VERSION\""; then
-            echo "::notice::@inferdi/hono@$VERSION already on JSR, skipping"
-          else
-            pnpm dlx jsr publish
-          fi
-
-      - name: Publish @inferdi/koa ${{ needs.verify.outputs.version }} to JSR
-        working-directory: packages/koa
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if curl -fsSL "https://jsr.io/@inferdi/koa/meta.json" | grep -q "\"$VERSION\""; then
-            echo "::notice::@inferdi/koa@$VERSION already on JSR, skipping"
-          else
-            pnpm dlx jsr publish
-          fi
-
-      - name: Publish @inferdi/express ${{ needs.verify.outputs.version }} to JSR
-        working-directory: packages/express
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if curl -fsSL "https://jsr.io/@inferdi/express/meta.json" | grep -q "\"$VERSION\""; then
-            echo "::notice::@inferdi/express@$VERSION already on JSR, skipping"
-          else
-            pnpm dlx jsr publish
-          fi
-
-      - name: Publish @inferdi/elysia ${{ needs.verify.outputs.version }} to JSR
-        working-directory: packages/elysia
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if curl -fsSL "https://jsr.io/@inferdi/elysia/meta.json" | grep -q "\"$VERSION\""; then
-            echo "::notice::@inferdi/elysia@$VERSION already on JSR, skipping"
-          else
-            pnpm dlx jsr publish
-          fi
-
-      - name: Publish @inferdi/react ${{ needs.verify.outputs.version }} to JSR
-        working-directory: packages/react
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if curl -fsSL "https://jsr.io/@inferdi/react/meta.json" | grep -q "\"$VERSION\""; then
-            echo "::notice::@inferdi/react@$VERSION already on JSR, skipping"
-          else
-            pnpm dlx jsr publish
-          fi
-
-  publish-npm:
-    name: Publish to npm (with provenance)
-    needs: [package-changes, verify]
-    if: needs.package-changes.outputs.changed == 'true'
-    runs-on: ubuntu-latest
-    # OIDC token request — npm Trusted Publishing exchanges this for a short-lived
-    # scoped publish token, no NPM_TOKEN required. Same permission also drives
-    # provenance attestation in sigstore.
-    permissions:
-      contents: read
-      id-token: write
-    steps:
-      - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+          echo "VERSION=$version" >> "$GITHUB_ENV"
 
       - run: corepack enable
 
@@ -209,84 +87,41 @@ jobs:
           node-version: '24'
 
       - run: pnpm install --frozen-lockfile
+      - run: pnpm run typecheck
 
-      - name: Build core for workspace consumers
-        run: pnpm --filter @inferdi/inferdi run build
+      - name: Build and verify all npm packages
+        run: pnpm run build
 
-      # `prepublishOnly` runs clean → typecheck → build for each package.
-      - name: Publish @inferdi/inferdi ${{ needs.verify.outputs.version }} to npm
-        working-directory: packages/inferdi
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
+      - name: Pack all npm release artifacts
         run: |
-          if npm view "@inferdi/inferdi@$VERSION" version > /dev/null 2>&1; then
-            echo "::notice::@inferdi/inferdi@$VERSION already on npm, skipping"
-          else
-            pnpm publish --provenance --access public --no-git-checks
-          fi
+          mkdir -p "$RUNNER_TEMP/inferdi-release"
+          for package in $RELEASE_PACKAGES; do
+            (
+              cd "packages/$package"
+              pnpm pack --pack-destination "$RUNNER_TEMP/inferdi-release"
+            )
+            test -s "$RUNNER_TEMP/inferdi-release/inferdi-$package-$VERSION.tgz"
+          done
 
-      - name: Publish @inferdi/fastify ${{ needs.verify.outputs.version }} to npm
-        working-directory: packages/fastify
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if npm view "@inferdi/fastify@$VERSION" version > /dev/null 2>&1; then
-            echo "::notice::@inferdi/fastify@$VERSION already on npm, skipping"
-          else
-            pnpm publish --provenance --access public --no-git-checks
-          fi
+      - name: Verify all JSR packages against the release workspace
+        run: pnpm dlx jsr@0.14.3 publish --dry-run
 
-      - name: Publish @inferdi/hono ${{ needs.verify.outputs.version }} to npm
-        working-directory: packages/hono
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
+      - name: Publish verified archives to npm
         run: |
-          if npm view "@inferdi/hono@$VERSION" version > /dev/null 2>&1; then
-            echo "::notice::@inferdi/hono@$VERSION already on npm, skipping"
-          else
-            pnpm publish --provenance --access public --no-git-checks
-          fi
+          for package in $RELEASE_PACKAGES; do
+            if npm view "@inferdi/$package@$VERSION" version > /dev/null 2>&1; then
+              echo "::notice::@inferdi/$package@$VERSION already on npm, skipping"
+            else
+              npm publish "$RUNNER_TEMP/inferdi-release/inferdi-$package-$VERSION.tgz" --provenance --access public
+            fi
+          done
 
-      - name: Publish @inferdi/koa ${{ needs.verify.outputs.version }} to npm
-        working-directory: packages/koa
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
+      - name: Publish verified sources to JSR
         run: |
-          if npm view "@inferdi/koa@$VERSION" version > /dev/null 2>&1; then
-            echo "::notice::@inferdi/koa@$VERSION already on npm, skipping"
-          else
-            pnpm publish --provenance --access public --no-git-checks
-          fi
-
-      - name: Publish @inferdi/express ${{ needs.verify.outputs.version }} to npm
-        working-directory: packages/express
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if npm view "@inferdi/express@$VERSION" version > /dev/null 2>&1; then
-            echo "::notice::@inferdi/express@$VERSION already on npm, skipping"
-          else
-            pnpm publish --provenance --access public --no-git-checks
-          fi
-
-      - name: Publish @inferdi/elysia ${{ needs.verify.outputs.version }} to npm
-        working-directory: packages/elysia
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if npm view "@inferdi/elysia@$VERSION" version > /dev/null 2>&1; then
-            echo "::notice::@inferdi/elysia@$VERSION already on npm, skipping"
-          else
-            pnpm publish --provenance --access public --no-git-checks
-          fi
-
-      - name: Publish @inferdi/react ${{ needs.verify.outputs.version }} to npm
-        working-directory: packages/react
-        env:
-          VERSION: ${{ needs.verify.outputs.version }}
-        run: |
-          if npm view "@inferdi/react@$VERSION" version > /dev/null 2>&1; then
-            echo "::notice::@inferdi/react@$VERSION already on npm, skipping"
-          else
-            pnpm publish --provenance --access public --no-git-checks
-          fi
+          for package in $RELEASE_PACKAGES; do
+            if curl -fsSL "https://jsr.io/@inferdi/$package/meta.json" | grep -Fq "\"$VERSION\""; then
+              echo "::notice::@inferdi/$package@$VERSION already on JSR, skipping"
+            else
+              (cd "packages/$package" && pnpm dlx jsr@0.14.3 publish)
+            fi
+          done

@@ -5,14 +5,15 @@
 ## Установка
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/koa koa
-pnpm add -D @types/koa
+pnpm add @inferdi/inferdi @inferdi/koa koa@^3
+pnpm add -D @types/koa@^3
 ```
 
 ```ts
 import Koa from 'koa'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
-import { inferdiKoa, type InferdiKoaState } from '@inferdi/koa'
+import { inferdiKoa } from '@inferdi/koa'
 ```
 
 ## Скоуп запроса {#scope-запроса}
@@ -20,7 +21,7 @@ import { inferdiKoa, type InferdiKoaState } from '@inferdi/koa'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
   ip: string
 }
 
@@ -37,20 +38,11 @@ const root = new Container()
   .registerClass('users', Users, ['request'], 'scoped')
 const openRequestScope = (request: RequestContext) =>
   root.createScope({ request })
-type RequestScope = ReturnType<typeof openRequestScope>
 
-declare module 'koa' {
-  interface DefaultState {
-    di: RequestScope
-  }
-}
-
-const app = new Koa()
-
-app.use(inferdiKoa({
+const app = new Koa().use(inferdiKoa({
   container: root,
   createScope: (_root, ctx) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: ctx.get('x-user-id') || undefined,
     ip: ctx.ip
   })
@@ -64,30 +56,32 @@ app.use(async (ctx) => {
 
 ## Собственный ключ состояния {#собственныи-ключ-state}
 
+Если предыдущий middleware уже использует `di`, выберите для скоупа ключ `requestScope`. В обработчике каждое значение сохраняет свой тип.
+
 ```ts
-import type { DefaultState, ParameterizedContext } from 'koa'
-import { type InferdiKoaState } from '@inferdi/koa'
-
-type AppState =
-  & DefaultState
-  & InferdiKoaState<RequestScope, 'container'>
-
-type AppContext = ParameterizedContext<AppState>
-
-app.use(inferdiKoa({
-  container: root,
-  key: 'container',
-  createScope: (_root, ctx) => openRequestScope({
-    requestId: crypto.randomUUID(),
-    userId: ctx.get('x-user-id') || undefined,
-    ip: ctx.ip
+const app = new Koa<{di: string}>()
+  .use(async (ctx, next) => {
+    ctx.state.di = 'upstream'
+    await next()
   })
-}))
-
-app.use(async (ctx: AppContext) => {
-  ctx.body = await ctx.state.container.get('users').profile('42')
-})
+  .use(inferdiKoa({
+    container: root,
+    key: 'requestScope',
+    createScope: (_root, ctx) => openRequestScope({
+      requestId: randomUUID(),
+      userId: ctx.get('x-user-id') || undefined,
+      ip: ctx.ip
+    })
+  }))
+  .use(async (ctx) => {
+    ctx.body = {
+      source: ctx.state.di.toUpperCase(),
+      user: await ctx.state.requestScope.get('users').profile('42')
+    }
+  })
 ```
+
+Адаптер проверяет выбранный ключ перед созданием и перед публикацией скоупа. Допустимы `undefined` и значение с методом `dispose()`. При другом значении адаптер сообщает, какой ключ занят, и оставляет его значение на месте. Если фабрика уже создала скоуп, адаптер освобождает его по правилам ошибки публикации и передаёт ошибку коллизии фреймворку. При такой очистке используйте аргумент `scope` в `disposeScope`. В контексте остаётся значение, которое записал предыдущий middleware.
 
 ## Опции
 
@@ -100,6 +94,8 @@ app.use(async (ctx: AppContext) => {
 | `disposeScope` | `scope.dispose()` | Позволяет задать освобождение ресурсов. |
 | `autoDispose` | `true` | `false` или предикат, вернувший `false`, передаёт владение приложению. |
 | `onDisposeError` | `ctx.app.emit('error')` | Обработчик ошибок очистки. |
+
+В `setupScope` новый скоуп уже доступен по `ctx.state[key]`. Остальные поля состояния и расширения контекста сохраняют типы.
 
 ## Стриминг
 
@@ -126,6 +122,8 @@ app.use(async (ctx) => {
 })
 ```
 
-Ошибка последующего обработчика всегда освобождает скоуп; успешные запросы с пропущенной автоочисткой переходят во владение приложения.
+Наблюдаемая ошибка следующего обработчика отменяет skip при включённом автоматическом освобождении. С `autoDispose: false` после передачи скоупом владеет приложение.
 
 Один вызов `skipInferdiDispose(ctx)` действует на все экземпляры middleware InferDI в этом запросе, включая экземпляры с разными ключами состояния. Приложение должно самостоятельно освободить каждый сохранённый скоуп.
+
+Хуки очистки с общим ключом выполняются последовательно, и каждый видит свой скоуп до завершения. После очистки восстанавливается ранее видимое значение. Для динамического ключа проверяйте наличие скоупа перед чтением сервисов. Используйте тип состояния из адаптера при объявлении приложения, чтобы индексный тип Koa по умолчанию не скрывал опциональность.

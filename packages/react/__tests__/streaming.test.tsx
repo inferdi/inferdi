@@ -4,10 +4,14 @@ import {PassThrough} from 'node:stream'
 import {Suspense} from 'react'
 import {renderToPipeableStream} from 'react-dom/server'
 import {describe, expect, it, vi} from 'vitest'
-import {Container} from '@inferdi/inferdi'
+import {Container as ProductionContainer} from '@inferdi/inferdi/production'
+import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
 import {inferdiReact} from '../src/index'
 
-describe('@inferdi/react streaming server rendering', () => {
+describe.each([
+  {runtime: 'production', Container: ProductionContainer},
+  {runtime: 'development', Container: DevelopmentContainer}
+])('@inferdi/react streaming server rendering ($runtime)', ({Container}) => {
   it('keeps the async service promise stable across Suspense retries', async () => {
     let resolve!: (value: string) => void
     const service = new Promise<string>((next) => {

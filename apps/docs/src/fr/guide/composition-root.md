@@ -57,4 +57,3 @@ Le test unitaire ne construit pas de conteneur. Il passe un faux `UserStore` à 
 :::
 
 Utilise `.override()` pour les tests d’intégration qui doivent exercer le véritable graphe avec une implémentation remplacée. Pour un seul service métier, l’instanciation directe est généralement plus claire. Voir [Tests et substitutions](../core/testing).
-

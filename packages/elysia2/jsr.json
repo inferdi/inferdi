@@ -1,0 +1,21 @@
+{
+  "name": "@inferdi/elysia2",
+  "version": "7.0.0",
+  "license": "MIT",
+  "exports": "./src/index.ts",
+  "imports": {
+    "elysia": "npm:elysia@2.0.0-rc.7"
+  },
+  "publish": {
+    "include": [
+      "src/**/*.ts",
+      "README.md",
+      "LICENSE",
+      "jsr.json"
+    ],
+    "exclude": [
+      "**/*.test.ts",
+      "**/*.test-d.ts"
+    ]
+  }
+}

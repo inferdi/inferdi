@@ -1,15 +1,21 @@
 import {describe, it, expect, vi} from 'vitest'
 import {
   Container,
-  type ContainerOptions,
   type DependenciesMap,
-  type Lazy
-} from '../src/Container'
+  type Lazy,
+  type Module,
+  type ModuleContainer,
+  type ScopeInputMap,
+  type Spec
+} from '../src/development'
+import {Container as Production} from '../src/production'
 import {
   AppConfig,
   ConsoleLogger,
+  runtimes,
   Service,
-  TrackableAsync
+  TrackableAsync,
+  TrackableSync
 } from './helpers'
 
 /*
@@ -18,7 +24,7 @@ import {
  * ────────────────────────────────────────────────────────────────────────────
  */
 
-describe('Phase 1 — Functional', () => {
+describe.each(runtimes)('%s registration and lookup', (runtime, Container) => {
   describe('registerClass', () => {
     it('resolves a class with zero arity', () => {
       const c = new Container().registerClass('logger', ConsoleLogger, [])
@@ -92,7 +98,7 @@ describe('Phase 1 — Functional', () => {
       expect([inst.a, inst.b, inst.c, inst.d]).toEqual([1, 'x', true, 2])
     })
 
-    it('len === 5: tail branch via Reflect.construct', () => {
+    it('len === 5', () => {
       class Five {
         constructor(
           public a: number,
@@ -254,20 +260,6 @@ describe('Phase 1 — Functional', () => {
 
       expect(c.get('v')).toBe(value)
     })
-
-    it('stores explicit undefined behind the one-lookup cache path', () => {
-      const c = new Container().registerValue('explicit', undefined as unknown)
-      const cache = (c as unknown as {cache: Map<string, unknown>}).cache
-      expect(cache.get('explicit')).not.toBeUndefined()
-      const cacheGet = vi.spyOn(cache, 'get')
-
-      try {
-        expect(c.get('explicit')).toBeUndefined()
-        expect(cacheGet).toHaveBeenCalledTimes(1)
-      } finally {
-        cacheGet.mockRestore()
-      }
-    })
   })
 
   describe('unknown keys', () => {
@@ -287,70 +279,6 @@ describe('Phase 1 — Functional', () => {
 
       // @ts-expect-error — missing key from a child of a live root
       expect(() => child.get('unknown')).toThrow(/Key "unknown" not found/)
-    })
-  })
-
-  describe('cycle detection', () => {
-    it('A→B→C→A: throws with the chain in the message', () => {
-      class A {
-        constructor(public b: B) {}
-      }
-      class B {
-        constructor(public c: C) {}
-      }
-      class C {
-        constructor(public a: A) {}
-      }
-
-      /*
-       * Registering recursive classes in fluent style is impossible without casts
-       * because 'b' is needed by 'a' but registered later. We use a pre-declared
-       * type via Container<{}> + an explicit cast to Container with a known shape —
-       * we are testing the runtime cycle-detection behavior specifically
-       */
-      const c = new Container() as Container<{a: A; b: B; cc: C}>
-      c.registerClass('a' as never, A, ['b' as never])
-      c.registerClass('b' as never, B, ['cc' as never])
-      c.registerClass('cc' as never, C, ['a' as never])
-
-      expect(() => c.get('a')).toThrow(/Circular dependency detected: a -> b -> cc -> a/)
-    })
-
-    it('self-recursion A→A is also caught', () => {
-      class A {
-        constructor(_a: A) {}
-      }
-      const c = new Container() as Container<{a: A}>
-      c.registerClass('a' as never, A, ['a' as never])
-
-      expect(() => c.get('a')).toThrow(/Circular dependency detected: a -> a/)
-    })
-
-    it('the message contains a hint about Lazy', () => {
-      class A {
-        constructor(_a: A) {}
-      }
-      const c = new Container() as Container<{a: A}>
-      c.registerClass('a' as never, A, ['a' as never])
-
-      expect(() => c.get('a')).toThrow(/Lazy<T>/)
-    })
-
-    it('after a cycle exception the container stays valid (finally clears `resolving`)', () => {
-      class A {
-        constructor(_a: A) {}
-      }
-      const c = new Container().registerValue('other', {ok: true}) as unknown as Container<{
-        a: A
-        other: {ok: true}
-      }>
-      c.registerClass('a' as never, A, ['a' as never])
-
-      expect(() => c.get('a')).toThrow()
-      // second resolve should still surface same error (not "already resolving")
-      expect(() => c.get('a')).toThrow(/Circular/)
-      // pulling a broken key does not corrupt other keys
-      expect(c.get('other').ok).toBe(true)
     })
   })
 
@@ -386,47 +314,18 @@ describe('Phase 1 — Functional', () => {
     it('local Symbol() is unique — re-creating yields a different key', () => {
       const a = Symbol('x')
       const b = Symbol('x')
-      const c = new Container().registerValue(a, 1) as Container<Record<symbol, number>>
-      expect(() => c.get(b)).toThrow(/Key "Symbol\(x\)" not found/)
+      const c = new Container().registerValue(a, 1)
+      expect(c.get(a)).toBe(1)
+      expect(() => Reflect.apply(c.get, c, [b])).toThrow(
+        runtime === 'development' ? 'Key Symbol(x)#1 not found' : 'Key "Symbol(x)" not found'
+      )
     })
 
     it('error message formats a missing symbol as Symbol(desc)', () => {
       const SYM = Symbol('missing')
-      const c = new Container() as Container<Record<symbol, never>>
-      expect(() => c.get(SYM)).toThrow(/Key "Symbol\(missing\)" not found/)
-    })
-
-    it('cycle detection: chain renders symbol keys', () => {
-      const A = Symbol('A')
-      const B = Symbol('B')
-      class CA { constructor(_b: unknown) {} }
-      class CB { constructor(_a: unknown) {} }
-      const c = new Container() as Container<Record<symbol, unknown>>
-      c.registerClass(A as never, CA, [B as never])
-      c.registerClass(B as never, CB, [A as never])
-      expect(() => c.get(A)).toThrow(/Symbol\(A\) -> Symbol\(B\) -> Symbol\(A\)/)
-    })
-
-    it('lifetime guard formats symbol parent and child', () => {
-      const SCOPED = Symbol('scoped')
-      const SINGLE = Symbol('singleton')
-      class Dep {}
-      class Svc { constructor(_d: Dep) {} }
       const c = new Container()
-        .registerClass(SCOPED, Dep, [], 'scoped')
-        .createScope()
-        .registerClass(SINGLE, Svc, [SCOPED] as never, 'singleton')
-      expect(() => c.get(SINGLE)).toThrow(
-        /Singleton "Symbol\(singleton\)" cannot depend on scoped "Symbol\(scoped\)"/
-      )
-    })
-
-    it('root scoped guard formats symbol keys', () => {
-      const SCOPED = Symbol('scoped')
-      const root = new Container().registerClass(SCOPED, ConsoleLogger, [], 'scoped')
-
-      expect(() => root.get(SCOPED)).toThrow(
-        /Scoped "Symbol\(scoped\)" cannot be resolved from the root container/
+      expect(() => Reflect.apply(c.get, c, [SYM])).toThrow(
+        runtime === 'development' ? 'Key Symbol(missing)#1 not found' : 'Key "Symbol(missing)" not found'
       )
     })
 
@@ -448,13 +347,138 @@ describe('Phase 1 — Functional', () => {
   })
 })
 
+describe('development registration and lookup diagnostics', () => {
+  describe('cycle detection', () => {
+    it('A→B→C→A: throws with the chain in the message', () => {
+      class A {
+        constructor(public b: B) {}
+      }
+      class B {
+        constructor(public c: C) {}
+      }
+      class C {
+        constructor(public a: A) {}
+      }
+
+      /*
+       * Registering recursive classes in fluent style is impossible without casts
+       * because 'b' is needed by 'a' but registered later. We use a pre-declared
+       * type via Container<{}> + an explicit cast to Container with a known shape —
+       * we are testing the runtime cycle-detection behavior specifically
+       */
+      const c = new Container() as Container<{a: A; b: B; cc: C}>
+      c.registerClass('a' as never, A, ['b' as never])
+      c.registerClass('b' as never, B, ['cc' as never])
+      c.registerClass('cc' as never, C, ['a' as never])
+
+      expect(() => c.get('a')).toThrow(/Circular dependency detected: "a" -> "b" -> "cc" -> "a"/)
+    })
+
+    it('self-recursion A→A is also caught', () => {
+      class A {
+        constructor(_a: A) {}
+      }
+      const c = new Container() as Container<{a: A}>
+      c.registerClass('a' as never, A, ['a' as never])
+
+      expect(() => c.get('a')).toThrow(/Circular dependency detected: "a" -> "a"/)
+    })
+
+    it('the message contains a hint about Lazy', () => {
+      class A {
+        constructor(_a: A) {}
+      }
+      const c = new Container() as Container<{a: A}>
+      c.registerClass('a' as never, A, ['a' as never])
+
+      expect(() => c.get('a')).toThrow(/Lazy<T>/)
+    })
+
+    it('after a cycle exception the container stays valid (finally clears `resolving`)', () => {
+      class A {
+        constructor(_a: A) {}
+      }
+      const c = new Container().registerValue('other', {ok: true}) as unknown as Container<{
+        a: A
+        other: {ok: true}
+      }>
+      c.registerClass('a' as never, A, ['a' as never])
+
+      expect(() => c.get('a')).toThrow()
+      // second resolve should still surface same error (not "already resolving")
+      expect(() => c.get('a')).toThrow(/Circular/)
+      // pulling a broken key does not corrupt other keys
+      expect(c.get('other').ok).toBe(true)
+    })
+  })
+
+  describe('symbol keys', () => {
+    it('cycle detection: chain renders symbol keys', () => {
+      const A = Symbol('A')
+      const B = Symbol('B')
+      class CA { constructor(_b: unknown) {} }
+      class CB { constructor(_a: unknown) {} }
+      const c = new Container() as Container<Record<symbol, unknown>>
+      c.registerClass(A as never, CA, [B as never])
+      c.registerClass(B as never, CB, [A as never])
+      expect(() => c.get(A)).toThrow(/Symbol\(A\)#1 -> Symbol\(B\)#1 -> Symbol\(A\)#1/)
+    })
+
+    it('lifetime guard formats symbol parent and child', () => {
+      const SCOPED = Symbol('scoped')
+      const SINGLE = Symbol('singleton')
+      class Dep {}
+      class Svc { constructor(_d: Dep) {} }
+      const c = new Container()
+        .registerClass(SCOPED, Dep, [], 'scoped')
+        .createScope()
+        .registerClass(SINGLE, Svc, [SCOPED] as never, 'singleton')
+      expect(() => c.get(SINGLE)).toThrow(
+        /Singleton Symbol\(singleton\)#1 cannot depend on scoped Symbol\(scoped\)#1/
+      )
+    })
+
+    it('root scoped guard formats symbol keys', () => {
+      const SCOPED = Symbol('scoped')
+      const root = new Container().registerClass(SCOPED, ConsoleLogger, [], 'scoped')
+
+      expect(() => root.get(SCOPED)).toThrow(
+        /Scoped Symbol\(scoped\)#1 cannot be resolved from the root container/
+      )
+    })
+  })
+})
+
+describe('production registration and lookup internals', () => {
+  const Container = Production
+
+  describe('registerValue', () => {
+  it('returns an undefined cache hit with one lookup and no registration read', () => {
+    const c = new Container().registerValue('explicit', undefined)
+    const {cache, regs} = c as unknown as {cache: Map<string, unknown>; regs: Map<string, unknown>}
+      expect(cache.get('explicit')).not.toBeUndefined()
+      const cacheGet = vi.spyOn(cache, 'get')
+    const registrationGet = vi.spyOn(regs, 'get')
+
+      try {
+        expect(c.get('explicit')).toBeUndefined()
+        expect(cacheGet).toHaveBeenCalledTimes(1)
+      expect(registrationGet).not.toHaveBeenCalled()
+      } finally {
+        cacheGet.mockRestore()
+      registrationGet.mockRestore()
+      }
+    })
+  })
+})
+
 /*
  * ────────────────────────────────────────────────────────────────────────────
  * Phase 2 — Lifetimes & Scopes
  * ────────────────────────────────────────────────────────────────────────────
  */
 
-describe('Phase 2 — Lifetimes', () => {
+describe.each(runtimes)('%s lifetimes and lazy services', (_runtime, Container) => {
   describe('singleton (default)', () => {
     it('multiple get() return the same instance', () => {
       const c = new Container().registerClass('logger', ConsoleLogger, [])
@@ -511,14 +535,6 @@ describe('Phase 2 — Lifetimes', () => {
       const s2 = c.createScope()
 
       expect(s1.get('logger')).not.toBe(s2.get('logger'))
-    })
-
-    it('root rejects scoped resolution', () => {
-      const root = new Container().registerClass('logger', ConsoleLogger, [], 'scoped')
-
-      expect(() => root.get('logger')).toThrow(
-        'Scoped "logger" cannot be resolved from the root container. Use createScope().'
-      )
     })
   })
 
@@ -583,28 +599,7 @@ describe('Phase 2 — Lifetimes', () => {
     })
   })
 
-  describe('lifetime leak guard', () => {
-    it('singleton → scoped: throws', () => {
-      const c = new Container()
-        .registerClass('scoped', ConsoleLogger, [], 'scoped')
-        .createScope()
-        .registerClass('singleton', Service, ['scoped'] as never, 'singleton')
-
-      expect(() => c.get('singleton')).toThrow(
-        /^Singleton "singleton" cannot depend on scoped "scoped"\. Change the consumer lifetime or redesign the dependency boundary\.$/
-      )
-    })
-
-    it('singleton → transient: throws', () => {
-      const c = new Container()
-        .registerClass('transient', ConsoleLogger, [], 'transient')
-        .registerClass('singleton', Service, ['transient'], 'singleton')
-
-      expect(() => c.get('singleton')).toThrow(
-        /^Singleton "singleton" cannot depend on transient "transient"\. Change the consumer lifetime or redesign the dependency boundary\.$/
-      )
-    })
-
+  describe('scoped dependencies', () => {
     it('scoped → scoped: OK (both short-lived within one scope)', () => {
       const c = new Container()
         .registerClass('a', ConsoleLogger, [], 'scoped')
@@ -614,27 +609,17 @@ describe('Phase 2 — Lifetimes', () => {
       expect(() => scope.get('b')).not.toThrow()
     })
 
-    it('scoped → transient: OK (grey area, allowed)', () => {
+    it('keeps the transient dependency captured by a cached scoped consumer', () => {
       const c = new Container()
         .registerClass('a', ConsoleLogger, [], 'transient')
         .registerClass('b', Service, ['a'], 'scoped')
 
-      const scope = c.createScope()
-      expect(() => scope.get('b')).not.toThrow()
-    })
-
-    it('after a leak error, finally correctly clears the singletonStack', () => {
-      const c = new Container()
-        .registerClass('scoped', ConsoleLogger, [], 'scoped')
-        .registerClass('singleton', Service, ['scoped'], 'singleton')
-        .registerValue('other', {ok: true})
-
-      expect(() => c.get('singleton')).toThrow()
-      /*
-       * singletonStack must be cleared — a subsequent scoped resolve in a different
-       * container of the same tree must not glitch (indirectly — `other` is reachable)
-       */
-      expect(c.get('other').ok).toBe(true)
+      const first = c.createScope()
+      const second = c.createScope()
+      const consumer = first.get('b')
+      expect(first.get('b').logger).toBe(consumer.logger)
+      expect(first.get('a')).not.toBe(consumer.logger)
+      expect(second.get('b').logger).not.toBe(consumer.logger)
     })
   })
 
@@ -682,20 +667,6 @@ describe('Phase 2 — Lifetimes', () => {
       expect(created).toBe(1)
     })
 
-    it('registerFactory Lazy<scoped> preserves the runtime lifetime guard', () => {
-      const c = new Container()
-        .registerFactory('request', () => ({}), 'scoped', 'requestLazy')
-        .registerFactory(
-          'holder',
-          (inner) => inner.get('requestLazy' as never),
-          'singleton'
-        )
-
-      expect(() => c.get('holder')).toThrow(
-        /Singleton "holder" cannot depend on transient "requestLazy"/
-      )
-    })
-
     it('registerFactory lazy wrapper captures the scope where it is resolved', () => {
       let created = 0
       const root = new Container().registerFactory(
@@ -713,23 +684,6 @@ describe('Phase 2 — Lifetimes', () => {
       expect(lazyFromA.get()).toBe(a.get('svc'))
       expect(lazyFromB.get()).toBe(b.get('svc'))
       expect(lazyFromA.get()).not.toBe(lazyFromB.get())
-    })
-
-    it('Lazy<scoped|transient> companion does NOT legalize injection into a singleton (v4)', () => {
-      class Holder {
-        constructor(public readonly leakyLazy: { readonly get: () => ConsoleLogger }) {}
-      }
-      /*
-       * The `as never` bypass mimics an `as`-cast escape past the AllowedDeps
-       * compile-time filter; the runtime guard still catches the leak
-       */
-      const c = new Container()
-        .registerClass('leaky', ConsoleLogger, [], 'scoped', 'leakyLazy')
-        .registerClass('holder', Holder, ['leakyLazy' as never], 'singleton')
-
-      expect(() => c.get('holder')).toThrow(
-        /Singleton "holder" cannot depend on transient "leakyLazy"/
-      )
     })
 
     it('Lazy<singleton> companion legalizes deferred singleton↔singleton injection', () => {
@@ -772,6 +726,83 @@ describe('Phase 2 — Lifetimes', () => {
       // 4. repeated .get() is idempotent within a single scope
       expect(lazyFromA.get()).toBe(instA)
     })
+  })
+})
+
+describe('development lifetimes and lazy services diagnostics', () => {
+  describe('scoped', () => {
+    it('root rejects scoped resolution', () => {
+      const root = new Container().registerClass('logger', ConsoleLogger, [], 'scoped')
+
+      expect(() => root.get('logger')).toThrow(
+        'Scoped "logger" cannot be resolved from the root container. Use createScope().'
+      )
+    })
+  })
+
+  describe('lifetime leak guard', () => {
+    it('singleton → scoped: throws', () => {
+      const c = new Container()
+        .registerClass('scoped', ConsoleLogger, [], 'scoped')
+        .createScope()
+        .registerClass('singleton', Service, ['scoped'] as never, 'singleton')
+
+      expect(() => c.get('singleton')).toThrow(
+        /Singleton "singleton" cannot depend on scoped "scoped"/
+      )
+    })
+
+    it('singleton → transient: throws', () => {
+      const c = new Container()
+        .registerClass('transient', ConsoleLogger, [], 'transient')
+        .registerClass('singleton', Service, ['transient'], 'singleton')
+
+      expect(() => c.get('singleton')).toThrow(
+        /Singleton "singleton" cannot depend on transient "transient"/
+      )
+    })
+
+    it('clears the active resolution after a lifetime error', () => {
+      const base = new Container().registerClass('scoped', ConsoleLogger, [], 'scoped')
+      const scope = base.createScope()
+      const c = base.registerFactory('singleton', () => scope.get('scoped'))
+
+      expect(() => c.get('singleton')).toThrow(/LIFETIME_VIOLATION/)
+      expect(scope.get('scoped')).toBeInstanceOf(ConsoleLogger)
+    })
+  })
+
+  describe('Lazy injection', () => {
+    it('registerFactory Lazy<scoped> preserves the runtime lifetime guard', () => {
+      const c = new Container()
+        .registerFactory('request', () => ({}), 'scoped', 'requestLazy')
+        .registerFactory(
+          'holder',
+          (inner) => inner.get('requestLazy' as never),
+          'singleton'
+        )
+
+      expect(() => c.get('holder')).toThrow(
+        /Singleton "holder" cannot depend on lazy companion "requestLazy" for scoped /
+      )
+    })
+
+    it('Lazy<scoped|transient> companion does NOT legalize injection into a singleton (v4)', () => {
+      class Holder {
+        constructor(public readonly leakyLazy: { readonly get: () => ConsoleLogger }) {}
+      }
+      /*
+       * The `as never` bypass mimics an `as`-cast escape past the AllowedDeps
+       * compile-time filter; the runtime guard still catches the leak
+       */
+      const c = new Container()
+        .registerClass('leaky', ConsoleLogger, [], 'scoped', 'leakyLazy')
+        .registerClass('holder', Holder, ['leakyLazy' as never], 'singleton')
+
+      expect(() => c.get('holder')).toThrow(
+        /Singleton "holder" cannot depend on lazy companion "leakyLazy" for scoped /
+      )
+    })
 
     it('Lazy.get() after dispose of the captured scope → throws "Container is disposed"', async () => {
       const root = new Container().registerClass('svc', ConsoleLogger, [], 'scoped', 'svcLazy')
@@ -790,7 +821,7 @@ describe('Phase 2 — Lifetimes', () => {
  * Sanity: T accumulation while chaining + auto-Lazy
  * ────────────────────────────────────────────────────────────────────────────
  */
-describe('fluent shape', () => {
+describe.each(runtimes)('%s fluent shape', (_runtime, Container) => {
   it('registerClass + registerFactory + registerValue in a chain — compiles and resolves', () => {
     const c = new Container()
       .registerClass('logger', ConsoleLogger, [])
@@ -813,7 +844,42 @@ describe('fluent shape', () => {
  * Covers Container.use(): runtime delegation to a module function and T accumulation.
  * ────────────────────────────────────────────────────────────────────────────
  */
-describe('use() — runtime', () => {
+describe.each(runtimes)('%s modules', (_runtime, Container) => {
+  it('keeps captured module and factory readers restricted', async () => {
+    type Requirements = {user: Spec<{name: string}>}
+    let captured: ModuleContainer<Requirements> | undefined
+    const module = (c: ModuleContainer<Requirements>) => {
+      captured = c
+      return c.use(inner => {
+        expect(inner).toBe(c)
+        return inner.declareScopeInputs<{request: number}>()
+          .registerClass('object', Object, [])
+          .registerAsyncFactory('async', () => true, [])
+          .registerFactory('reader', (r) => r)
+          .registerFactory('selectedReader', (r) => r, ['user'])
+      })
+    }
+    const app = new Container()
+      .registerFactory('user', () => ({name: 'real', id: 1}))
+      .use(module)
+
+    expect(captured).not.toBeInstanceOf(Container)
+    expect(captured).not.toHaveProperty('override')
+    expect(app.get('user').id).toBe(1)
+    const reader = app.get('reader')
+    const selectedReader = app.get('selectedReader')
+    const direct = app.registerFactory('directReader', (r) => r, ['user'])
+    expect(reader).not.toBeInstanceOf(Container)
+    expect(reader).not.toHaveProperty('override')
+    expect(reader).not.toHaveProperty('registerFactory')
+    expect(await reader.getAsync('user')).toEqual({name: 'real', id: 1})
+    expect(selectedReader).not.toBeInstanceOf(Container)
+    expect(selectedReader).not.toHaveProperty('getAsync')
+    expect(selectedReader.get('user').name).toBe('real')
+    expect(direct.get('directReader')).not.toBe(selectedReader)
+    expect(await app.getAsync('async')).toBe(true)
+  })
+
   it('inline function receives the container and returns an extended one', () => {
     const c = new Container()
       .registerValue('base', 21)
@@ -838,6 +904,92 @@ describe('use() — runtime', () => {
   })
 })
 
+describe('development modules diagnostics', () => {
+  it('rejects replacement through narrower module requirements', () => {
+    type Requirements = {user: Spec<{name: string}>}
+    const app = new Container().registerFactory('user', () => ({name: 'real', id: 1}))
+
+    const mockModule: Module<Requirements, {}> = (c) => {
+      const writable = c as unknown as Container<Requirements>
+      writable.override('user', {name: 'mock'})
+      return c
+    }
+    expect(() => app.use(mockModule)).toThrow(TypeError)
+    expect(() => app.use(c => {
+      c.use(inner => inner)
+      app.override('user', {name: 'mock', id: 2})
+      return c
+    })).toThrow(/outside modules/)
+
+    const configured = app.use((c: ModuleContainer<Requirements>) =>
+      c.registerFactory('greeting', r => `Hi ${r.get('user').name}`))
+    configured.override('user', {name: 'mock', id: 3})
+    expect(configured.get('greeting')).toBe('Hi mock')
+    expect(configured.get('user').id).toBe(3)
+  })
+
+  it('rejects input provision through narrower module requirements', () => {
+    type Requirements = ScopeInputMap<{user: {name: string}}>
+    const module: Module<Requirements, {}> = (c) => {
+      (c as unknown as Container<Requirements>).createScope({user: {name: 'mock'}})
+      return c
+    }
+    const app = new Container().declareScopeInputs<{user: {name: string; id: number}}>()
+
+    expect(() => app.use(module)).toThrow(TypeError)
+    expect(() => app.use(c => {
+      app.createScope({user: {name: 'real', id: 2}})
+      return c
+    })).toThrow(/outside modules/)
+    expect(app.createScope({user: {name: 'mock', id: 3}}).get('user').id).toBe(3)
+  })
+
+  it('guards writes to concrete nested scopes captured by a module', () => {
+    const app = new Container().registerFactory('user', () => ({name: 'real', id: 1}), 'scoped')
+
+    expect(() => app.use(c => {
+      app.createScope().createScope().override('user', {name: 'mock', id: 2})
+      return c
+    })).toThrow(/outside modules/)
+    expect(app.createScope().get('user').id).toBe(1)
+  })
+
+  it('rejects a different container and preserves ownership', () => {
+    type Requirements = {base: Spec<number>}
+    const original = new Container().registerFactory('base', () => 1)
+    const other = new Container().registerFactory('base', () => 2).registerValue('added', true)
+    type Updated = ModuleContainer<Requirements & {added: Spec<true>}>
+    const updated: Updated[] = []
+
+    expect(() => original.use((c: ModuleContainer<Requirements>) => {
+      updated.push(c.registerValue('added', true))
+      return other as unknown as Updated
+    })).toThrow('Module must return the same container')
+
+    expect(updated[0]).not.toBeInstanceOf(Container)
+    expect(updated[0]?.get('added')).toBe(true)
+    expect(original.has('added')).toBe(true)
+    expect(other.disposed).toBe(false)
+    expect(other.get('base')).toBe(2)
+  })
+
+  it('rejects duplicate registrations through a captured module view', () => {
+    let replace = () => {}
+    let addWithCompanion = () => {}
+    const capture: Module<{}, {}> = (c) => {
+      replace = () => { c.registerValue('hidden', 'mock') }
+      addWithCompanion = () => { c.registerFactory('fresh', () => 'mock', 'singleton', 'hidden') }
+      return c
+    }
+    const app = new Container().registerValue('hidden', 42).use(capture)
+
+    expect(replace).toThrow(/Key "hidden" is already registered/)
+    expect(addWithCompanion).toThrow(/Key "hidden" is already registered/)
+    expect(app.has('fresh')).toBe(false)
+    expect(app.get('hidden')).toBe(42)
+  })
+})
+
 /*
  * ────────────────────────────────────────────────────────────────────────────
  * Regression suite for parent-chain lookup and helper-based singleton
@@ -846,7 +998,7 @@ describe('use() — runtime', () => {
  * ────────────────────────────────────────────────────────────────────────────
  */
 
-describe('get() scope lookup + shared helper invariants', () => {
+describe.each(runtimes)('%s scope lookup and caches', (_runtime, Container) => {
   describe('owned-on-owner invariant', () => {
     it('singleton resolved from a child is disposed by the owner, not by the child', async () => {
       const root = new Container().registerClass('db', TrackableAsync, [])
@@ -861,28 +1013,6 @@ describe('get() scope lookup + shared helper invariants', () => {
 
       await root.dispose()
       expect(inst.asyncDisposeCalls).toBe(1)
-    })
-  })
-
-  describe('singleton dependencies resolve through the owner scope', () => {
-    it('child override of a key does NOT leak into a singleton owned by the parent', () => {
-      class Holder {
-        constructor(public readonly cfg: AppConfig) {}
-      }
-      const root = new Container()
-        .registerValue('cfg', new AppConfig(8000))
-        .registerClass('holder', Holder, ['cfg'])
-
-      const child = (root.createScope() as unknown as { registerValue: (k: string, v: unknown) => unknown })
-      /*
-       * Bypass the compile-time re-registration guard to model a feature-module
-       * test that re-registers a key in a child scope on purpose
-       */
-      child.registerValue('cfg', new AppConfig(9999))
-
-      const holder = (child as unknown as { get: (k: string) => Holder }).get('holder')
-      // Singleton's factory ran on root, so it sees root's cfg, not child's
-      expect(holder.cfg.port).toBe(8000)
     })
   })
 
@@ -904,58 +1034,25 @@ describe('get() scope lookup + shared helper invariants', () => {
   })
 
   describe('strict parent lookup observes tree mutations', () => {
-    it('re-registering on the owner after a child resolve is observed on the next get', () => {
-      const root = new Container().registerValue('a', 1)
-      const child = root.createScope()
+    it('allows parents and siblings to add free keys after scopes exist', () => {
+      const root = new Container().registerValue('n', 1 as number)
+      const first = root.createScope().registerValue('local', 'first')
+      const second = root.createScope().registerValue('local', 'second')
+      root.registerValue('late', 'visible')
 
-      expect(child.get('a')).toBe(1)
-
-      /*
-       * Bypass compile-time re-registration guard to model a runtime override
-       * (lazy modules / test fixtures / hot-reload scenarios)
-       */
-      ;(root as unknown as { registerValue: (k: string, v: unknown) => unknown })
-        .registerValue('a', 2)
-
-      expect(child.get('a')).toBe(2)
+      expect(first.get('n')).toBe(1)
+      expect(first.has('late')).toBe(true)
+      expect(second.has('late')).toBe(true)
+      expect(first.get('local')).toBe('first')
+      expect(second.get('local')).toBe('second')
     })
 
-    it('re-registering on the owner is observed from a grandchild scope (3-level chain)', () => {
-      const root = new Container().registerValue('a', 'first')
-      const child = root.createScope()
-      const grand = child.createScope()
+    it('resolves through an owner below an ancestor with an empty registry', () => {
+      const root = new Container()
+      const owner = root.createScope().registerFactory('status', () => 'ready', 'transient')
+      const child = owner.createScope().registerValue('local', 'child')
 
-      expect(grand.get('a')).toBe('first')
-
-      ;(root as unknown as { registerValue: (k: string, v: unknown) => unknown })
-        .registerValue('a', 'second')
-
-      expect(grand.get('a')).toBe('second')
-    })
-
-    it('a nearer ancestor registration shadows a farther owner', () => {
-      const root = new Container().registerValue('a', 'root')
-      const middle = root.createScope()
-      const leaf = middle.createScope()
-
-      expect(leaf.get('a')).toBe('root')
-
-      ;(middle as unknown as { registerValue: (k: string, v: unknown) => unknown })
-        .registerValue('a', 'middle')
-
-      expect(leaf.get('a')).toBe('middle')
-    })
-
-    it('disposing an intermediate ancestor prevents lookup through it', async () => {
-      const root = new Container().registerValue('a', 'root')
-      const middle = root.createScope()
-      const leaf = middle.createScope()
-
-      expect(leaf.get('a')).toBe('root')
-
-      await middle.dispose()
-
-      expect(() => leaf.get('a')).toThrowError(/Ancestor container is disposed/)
+      expect(child.createScope().get('status')).toBe('ready')
     })
 
     it('registering an unrelated key on the owner does not affect other keys', () => {
@@ -969,63 +1066,6 @@ describe('get() scope lookup + shared helper invariants', () => {
 
       expect(child.get('a')).toBe('A')
       expect((child as unknown as { get: (k: string) => string }).get('b')).toBe('B')
-    })
-
-    it('child registration after a parent resolve takes local precedence', () => {
-      const root = new Container().registerValue('a', 'parent')
-      const child = root.createScope()
-
-      expect(child.get('a')).toBe('parent')
-
-      ;(child as unknown as { registerValue: (k: string, v: unknown) => unknown })
-        .registerValue('a', 'child')
-
-      expect(child.get('a')).toBe('child')
-    })
-  })
-
-  describe('cycle detection after prior resolves', () => {
-    it('a successful resolve does not let a later cycle escape the detector', () => {
-      const c = new Container()
-        .registerValue('safe', 42)
-        .registerFactory('a', (ctx) => ctx.get('b' as never))
-        .registerFactory('b', (ctx) => ctx.get('a' as never))
-
-      expect(c.get('safe')).toBe(42)
-
-      expect(() => c.get('a' as never)).toThrowError(/Circular dependency/)
-
-      // After the throw, the container is still healthy
-      expect(c.get('safe')).toBe(42)
-    })
-
-    it('transient ↔ transient cycle is caught (resolving.add must run for every kind)', () => {
-      const c = new Container()
-        .registerFactory('x', (ctx) => ctx.get('y' as never), 'transient')
-        .registerFactory('y', (ctx) => ctx.get('x' as never), 'transient')
-
-      expect(() => c.get('x' as never)).toThrowError(/Circular dependency/)
-    })
-  })
-
-  describe('root scoped guard remains active across repeated cold resolves', () => {
-    it('delegated singleton cannot resolve a scoped dependency from root', () => {
-      class Bad {
-        constructor(public readonly s: { value: number }) {}
-      }
-      const root = new Container()
-        .registerFactory('shortLived', () => ({value: 1}), 'scoped')
-        .registerClass('bad', Bad, ['shortLived'])
-
-      const a = root.createScope()
-      const b = root.createScope()
-
-      expect(() => a.get('bad')).toThrowError(
-        'Scoped "shortLived" cannot be resolved from the root container. Use createScope().'
-      )
-      expect(() => b.get('bad')).toThrowError(
-        'Scoped "shortLived" cannot be resolved from the root container. Use createScope().'
-      )
     })
   })
 
@@ -1075,35 +1115,6 @@ describe('get() scope lookup + shared helper invariants', () => {
       expect(child.get('maybe')).toBeUndefined()
       expect(child.get('maybe')).toBeUndefined()
     })
-
-    it('singleton resolved from child after the owner is disposed reports the disposed ancestor', async () => {
-      const root = new Container().registerClass('svc', AppConfig as never, [] as never)
-      const child = root.createScope()
-
-      child.get('svc')
-
-      await root.dispose()
-
-      expect(() => child.get('svc')).toThrowError(/Ancestor container is disposed/)
-    })
-  })
-  describe('owned array de-duplication', () => {
-    it('defers identity de-duplication to teardown', () => {
-      let disposeCalls = 0
-      const instance = {dispose: () => { disposeCalls++ }}
-
-      const c = new Container()
-        .registerFactory('a', () => instance)
-        .registerFactory('b', () => instance)
-
-      c.get('a')
-      c.get('b')
-      expect((c as unknown as {owned: unknown[]}).owned).toHaveLength(2)
-
-      c[Symbol.dispose]()
-
-      expect(disposeCalls).toBe(1)
-    })
   })
 
   describe('explicit undefined from factory', () => {
@@ -1124,13 +1135,166 @@ describe('get() scope lookup + shared helper invariants', () => {
   })
 })
 
+describe('development scope lookup and caches diagnostics', () => {
+  describe('singleton dependencies resolve through the owner scope', () => {
+    it('child override of a key does NOT leak into a singleton owned by the parent', () => {
+      class Holder {
+        constructor(public readonly cfg: AppConfig) {}
+      }
+      const root = new Container()
+        .registerValue('cfg', new AppConfig(8000))
+        .registerClass('holder', Holder, ['cfg'])
+
+      const child = root.createScope()
+      expect(() => Reflect.apply(child.registerValue, child, ['cfg', new AppConfig(9999)]))
+        .toThrow(/already registered/)
+      expect(child.get('holder').cfg.port).toBe(8000)
+    })
+  })
+
+  describe('strict parent lookup observes tree mutations', () => {
+    it('rejects a late parent collision before changing any branch', () => {
+      const root = new Container().registerFactory('status', () => 'ready', 'scoped')
+      const child = root.createScope().registerValue('n', 'child')
+      expect(child.get('status')).toBe('ready')
+
+      expect(() => root.registerValue('n', 1))
+        .toThrow(/descendant registration or scope input/)
+      expect(child.get('n')).toBe('child')
+      expect(child.createScope().get('status')).toBe('ready')
+      expect(root.createScope().get('status')).toBe('ready')
+    })
+
+    it('preserves explicit scoped overrides through inherited resolution', () => {
+      const root = new Container()
+        .registerFactory('n', () => 1 as number, 'scoped')
+        .registerFactory('sum', (c) => c.get('n') + 1, 'scoped')
+
+      expect(root.createScope().override('n', 10).createScope().get('sum')).toBe(11)
+    })
+
+    it('rejects a late ancestor registration over an explicitly undefined input', () => {
+      const token = Symbol('input')
+      const root = new Container()
+      const child = root.declareScopeInputs<{[token]: undefined}>().createScope({[token]: undefined})
+      expect(() => root.registerValue(token, 1)).toThrow(/descendant registration or scope input/)
+      expect(child.get(token)).toBeUndefined()
+    })
+
+    it('disposing an intermediate ancestor prevents lookup through it', async () => {
+      const root = new Container().registerValue('a', 'root')
+      const middle = root.createScope()
+      const leaf = middle.createScope()
+
+      expect(leaf.get('a')).toBe('root')
+
+      await middle.dispose()
+
+      expect(() => leaf.get('a')).toThrowError(/Ancestor container is disposed/)
+    })
+
+    it('rejects child registration after an inherited value is resolved', () => {
+      const root = new Container().registerValue('a', 'parent')
+      const child = root.createScope()
+
+      expect(child.get('a')).toBe('parent')
+
+      expect(() => Reflect.apply(child.registerValue, child, ['a', 'child']))
+        .toThrow(/already registered/)
+
+      expect(child.get('a')).toBe('parent')
+    })
+  })
+
+  describe('cycle detection after prior resolves', () => {
+    it('a successful resolve does not let a later cycle escape the detector', () => {
+      const c = new Container()
+        .registerValue('safe', 42)
+        .registerFactory('a', (ctx) => ctx.get('b' as never))
+        .registerFactory('b', (ctx) => ctx.get('a' as never))
+
+      expect(c.get('safe')).toBe(42)
+
+      expect(() => c.get('a' as never)).toThrowError(/Circular dependency/)
+
+      // After the throw, the container is still healthy
+      expect(c.get('safe')).toBe(42)
+    })
+
+    it('detects a cycle between transient services', () => {
+      const c = new Container()
+        .registerFactory('x', (ctx) => ctx.get('y' as never), 'transient')
+        .registerFactory('y', (ctx) => ctx.get('x' as never), 'transient')
+
+      expect(() => c.get('x' as never)).toThrowError(/Circular dependency/)
+    })
+  })
+
+  describe('root scoped guard remains active across repeated cold resolves', () => {
+    it('delegated singleton cannot resolve a scoped dependency from root', () => {
+      class Bad {
+        constructor(public readonly s: { value: number }) {}
+      }
+      const root = new Container()
+        .registerFactory('shortLived', () => ({value: 1}), 'scoped')
+        .registerClass('bad', Bad, ['shortLived'])
+
+      const a = root.createScope()
+      const b = root.createScope()
+
+      expect(() => a.get('bad')).toThrowError(
+        'Scoped "shortLived" cannot be resolved from the root container. A cached singleton is resolving its dependencies from the root.'
+      )
+      expect(() => b.get('bad')).toThrowError(
+        'Scoped "shortLived" cannot be resolved from the root container. A cached singleton is resolving its dependencies from the root.'
+      )
+    })
+  })
+
+  describe('delegated resolve of explicit undefined and disposed owners', () => {
+    it('singleton resolved from child after the owner is disposed reports the disposed ancestor', async () => {
+      const root = new Container().registerClass('svc', AppConfig as never, [] as never)
+      const child = root.createScope()
+
+      child.get('svc')
+
+      await root.dispose()
+
+      expect(() => child.get('svc')).toThrowError(/Ancestor container is disposed/)
+    })
+  })
+})
+
+describe('production scope lookup and caches internals', () => {
+  const Container = Production
+
+  describe('owned array de-duplication', () => {
+    it('defers identity de-duplication to teardown', () => {
+      let disposeCalls = 0
+      const instance = {dispose: () => { disposeCalls++ }}
+
+      const c = new Container()
+        .registerFactory('a', () => instance)
+        .registerFactory('b', () => instance)
+
+      c.get('a')
+      c.get('b')
+      expect((c as unknown as {owned: unknown[]}).owned).toHaveLength(2)
+
+      c[Symbol.dispose]()
+
+      expect(disposeCalls).toBe(1)
+    })
+  })
+})
+
 /*
  * ────────────────────────────────────────────────────────────────────────────
  * Phase 7 — Test Overrides (.override())
  * ────────────────────────────────────────────────────────────────────────────
  */
 
-describe('Phase 7 — Test Overrides', () => {
+describe('development test overrides', () => {
   it('replaces a registered class with a mock value before first resolve', () => {
     class MockLogger extends ConsoleLogger {}
     const c = new Container()
@@ -1176,7 +1340,7 @@ describe('Phase 7 — Test Overrides', () => {
     c.get('db')
 
     expect(() => c.override('db', new TrackableAsync())).toThrowError(
-      /^Cannot override "db" because it has already been resolved\. Overrides must be applied before resolving the dependency graph to prevent inconsistent references and resource leaks\.$/
+      /Cannot override "db" because it has already been resolved/
     )
   })
 
@@ -1189,6 +1353,45 @@ describe('Phase 7 — Test Overrides', () => {
 
     expect(original).not.toBe(mock)
     expect(c.get('logger')).toBe(mock)
+  })
+
+  it('keeps overrides local after direct reads of a delegated singleton and a transient', async () => {
+    const root = new Container()
+      .registerFactory('service', () => new AppConfig(1))
+      .registerFactory('transient', () => new AppConfig(2), 'transient')
+      .registerFactory('consumer', c => c.get('transient'), 'scoped')
+    const scope = root.createScope()
+    const original = scope.get('service')
+    const transient = scope.get('transient')
+    const replacement = new AppConfig(3)
+
+    scope.override('service', replacement).override('transient', replacement)
+
+    expect(root.get('service')).toBe(original)
+    expect(transient).not.toBe(replacement)
+    const child = scope.createScope()
+    expect(child.get('consumer')).toBe(replacement)
+    expect(child.get('service')).toBe(replacement)
+    await child.dispose()
+    await scope.dispose()
+    await root.dispose()
+  })
+
+  it('rejects late override after a cached consumer reads a transient dependency', async () => {
+    const root = new Container()
+      .registerFactory('transient', () => new AppConfig(2), 'transient')
+      .registerFactory('consumer', c => c.get('transient'), 'scoped')
+    const scope = root.createScope()
+    const consumer = scope.get('consumer')
+    const replacement = new AppConfig(3)
+
+    expect(() => scope.override('transient', replacement)).toThrow(/transient.*already been resolved/)
+    expect(scope.get('consumer')).toBe(consumer)
+    const child = scope.createScope()
+    expect(child.get('consumer')).not.toBe(replacement)
+    await child.dispose()
+    await scope.dispose()
+    await root.dispose()
   })
 
   it('throws on a second override (the first override populates the cache)', () => {
@@ -1282,7 +1485,7 @@ describe('Phase 7 — Test Overrides', () => {
   })
 
   it('override preserves kind when the original is local (scoped)', () => {
-    const c = new Container().registerClass('reqCtx', ConsoleLogger, [], 'scoped')
+    const c = new Container().createScope().registerClass('reqCtx', ConsoleLogger, [], 'scoped')
     const mock = new ConsoleLogger()
     c.override('reqCtx', mock)
 
@@ -1429,17 +1632,14 @@ describe('Phase 7 — Test Overrides', () => {
       .registerClass('holder', Holder, ['reqLazy' as never], 'singleton')
 
     expect(() => scope.get('holder')).toThrow(
-      /Singleton "holder" cannot depend on transient "reqLazy"/
+      /Singleton "holder" cannot depend on lazy companion "reqLazy" for scoped /
     )
   })
 })
 
-describe.each([
-  ['default', undefined],
-  ['explicit fast false', {fast: false}]
-] as const)('checked runtime contract — %s', (_contract, options) => {
+describe.each(runtimes)('%s live graph and resolution', (_runtime, Container) => {
   it('preserves exact mutable parent-chain behavior', () => {
-    const root = new Container(options).registerValue('root', 1)
+    const root = new Container().registerValue('root', 1)
     const middle = root.createScope()
     const leaf = middle.createScope()
 
@@ -1448,22 +1648,24 @@ describe.each([
     expect((leaf as unknown as {get(key: string): unknown}).get('late')).toBe(2)
     expect((leaf as unknown as {parent: unknown}).parent).toBe(middle)
   })
+})
 
+describe('development live graph and resolution diagnostics', () => {
   it('detects cycles', () => {
-    const c = new Container(options)
+    const c = new Container()
       .registerFactory('a', (r) => r.get('b' as never))
       .registerFactory('b', (r) => r.get('a' as never))
 
-    expect(() => c.get('a')).toThrow(/Circular dependency detected: a -> b -> a/)
+    expect(() => c.get('a')).toThrow(/Circular dependency detected: "a" -> "b" -> "a"/)
   })
 
   it('detects inherited transient cycles from a child scope', () => {
-    const root = new Container(options)
+    const root = new Container()
       .registerFactory('transient', (r) => r.get('transient' as never), 'transient')
     const scope = root.createScope()
 
     expect(() => scope.get('transient')).toThrow(
-      /Circular dependency detected: transient -> transient/
+      /Circular dependency detected: "transient" -> "transient"/
     )
   })
 
@@ -1472,7 +1674,7 @@ describe.each([
     class Singleton {
       constructor(readonly dependency: ShortLived) {}
     }
-    const root = new Container(options)
+    const root = new Container()
       .registerClass('shortLived', ShortLived, [], 'transient')
       .registerClass('singleton', Singleton, ['shortLived' as never])
       .registerClass('scoped', ShortLived, [], 'scoped')
@@ -1491,7 +1693,7 @@ describe.each([
       constructor(readonly dependency: ShortLived) {}
     }
     let resolveFromScope!: () => ShortLived
-    const root = new Container(options)
+    const root = new Container()
       .registerClass('shortLived', ShortLived, [], 'transient')
       .registerFactory(
         'singleton',
@@ -1505,289 +1707,31 @@ describe.each([
       /Singleton "singleton" cannot depend on transient "shortLived"/
     )
   })
-})
 
-describe('unknown configuration fail-safe', () => {
-  const options = {
-    fast: 'true',
-    mode: 'fast'
-  } as unknown as ContainerOptions
+  it('applies the lifetime guard to cold captured reads including hits in a captured scope', () => {
+    let scope!: Container<{request: Spec<{id: number}, 'scoped'>}>
+    const inputs = new Container().registerFactory('request', () => ({id: 1}), 'scoped')
+    const root = inputs.registerFactory('capture', () => scope.get('request'))
+    scope = inputs.createScope()
 
-  it('uses checked mutable behavior without immutable topology', () => {
-    const root = new Container(options).registerValue('root', 1)
-    const middle = root.createScope()
-    const leaf = middle.createScope()
-    const leafState = leaf as unknown as {
-      fast: boolean
-      cache: Map<string, unknown>
-      parent: unknown
-    }
-
-    expect(leafState.fast).toBe(false)
-    expect(leafState.parent).toBe(middle)
-    expect(leaf.get('root')).toBe(1)
-    expect(leafState.cache.has('root')).toBe(false)
-
-    middle.registerValue('late' as never, 2)
-    expect((leaf as unknown as {get(key: string): unknown}).get('late')).toBe(2)
+    expect(() => root.get('capture')).toThrow(/Singleton "capture" cannot depend on scoped "request"/)
+    const request = scope.get('request')
+    expect(() => root.get('capture')).toThrow(/Singleton "capture" cannot depend on scoped "request"/)
+    expect(scope.get('request')).toBe(request)
   })
 
-  it('keeps cycle and lifetime guards enabled', () => {
-    const cycle = new Container(options)
-      .registerFactory('a', (r) => r.get('a' as never), 'transient')
-    expect(() => cycle.get('a')).toThrow(/Circular dependency detected/)
+  it('allows a transient to read supplied inputs and seeded overrides', () => {
+    const root = new Container()
+      .declareScopeInputs<{request: number}>()
+      .registerFactory('scoped', () => 2 as number, 'scoped')
+    const scope = root.createScope({request: 1}).override('scoped', 3)
+    const app = root.registerFactory('capture', () => [scope.get('request'), scope.get('scoped')], 'transient')
 
-    class ShortLived {}
-    class Singleton {
-      constructor(readonly dependency: ShortLived) {}
-    }
-    const lifetime = new Container(options)
-      .registerClass('shortLived', ShortLived, [], 'transient')
-      .registerClass('singleton', Singleton, ['shortLived' as never])
-    expect(() => lifetime.get('singleton')).toThrow(
-      /Singleton "singleton" cannot depend on transient "shortLived"/
-    )
+    expect(app.get('capture')).toEqual([1, 3])
   })
 })
 
-/*
- * ────────────────────────────────────────────────────────────────────────────
- * Phase 9 — fast fixed contract
- * ────────────────────────────────────────────────────────────────────────────
- */
-
-describe('Phase 9 — fast fixed contract', () => {
-  it('transient resolution does not touch the cycle stack', () => {
-    let calls = 0
-    const c = new Container({fast: true})
-      .registerFactory('counter', () => ({n: ++calls}), 'transient')
-    const resolving = (c as unknown as {resolving: unknown[]}).resolving
-    const push = vi.spyOn(resolving, 'push')
-
-    try {
-      expect(c.get('counter').n).toBe(1)
-      expect(c.get('counter').n).toBe(2)
-      expect(calls).toBe(2)
-      expect(push).not.toHaveBeenCalled()
-    } finally {
-      push.mockRestore()
-    }
-  })
-
-  it('singleton resolution caches and returns the same instance', () => {
-    const c = new Container({fast: true})
-      .registerClass('logger', ConsoleLogger, [])
-    const a = c.get('logger')
-    const b = c.get('logger')
-    expect(a).toBe(b)
-    expect(a).toBeInstanceOf(ConsoleLogger)
-  })
-
-  it('scoped resolution honours scope isolation', () => {
-    const root = new Container({fast: true})
-      .registerClass('logger', ConsoleLogger, [], 'scoped')
-    const a = root.createScope()
-    const b = root.createScope()
-    expect(a.get('logger')).toBe(a.get('logger'))
-    expect(a.get('logger')).not.toBe(b.get('logger'))
-  })
-
-  it('singleton delegated from a child scope is mirrored into the scope cache', () => {
-    const root = new Container({fast: true}).registerClass('logger', ConsoleLogger, [])
-    const child = root.createScope()
-    const state = child as unknown as {cache: Map<string, unknown>}
-
-    expect(state.cache.has('logger')).toBe(false)
-    const fromChild = child.get('logger')
-    expect(fromChild).toBeInstanceOf(ConsoleLogger)
-    expect(state.cache.has('logger')).toBe(true)
-    expect(child.get('logger')).toBe(fromChild)
-    expect(root.get('logger')).toBe(fromChild)
-  })
-
-  it('delegated undefined singleton is mirrored with the cache marker', () => {
-    const root = new Container({fast: true}).registerValue('maybe', undefined)
-    const child = root.createScope()
-    const cache = (child as unknown as {cache: Map<string, unknown>}).cache
-
-    expect(child.get('maybe')).toBeUndefined()
-    expect(cache.get('maybe')).not.toBeUndefined()
-    expect(child.get('maybe')).toBeUndefined()
-  })
-
-  it('delegated singleton remains owned by the root', async () => {
-    let disposeCalls = 0
-    const instance = {dispose: () => { disposeCalls++ }}
-    const root = new Container({fast: true}).registerFactory('service', () => instance)
-    const child = root.createScope()
-
-    expect(child.get('service')).toBe(instance)
-
-    await child.dispose()
-    expect(disposeCalls).toBe(0)
-
-    await root.dispose()
-    expect(disposeCalls).toBe(1)
-  })
-
-  it('pre-activation scoped override stays externally owned', async () => {
-    let disposeCalls = 0
-    const mock = {dispose: () => { disposeCalls++ }}
-    const root = new Container({fast: true})
-      .registerFactory('service', () => ({dispose: () => {}}), 'scoped')
-
-    root.override('service', mock)
-    const child = root.createScope()
-
-    expect(child.get('service')).toBe(mock)
-
-    await child.dispose()
-    expect(disposeCalls).toBe(0)
-  })
-
-  it('createScope inherits both configuration characteristics', () => {
-    const root = new Container({fast: true})
-    const child = root.createScope()
-    const grandchild = child.createScope()
-    expect((grandchild as unknown as {fast: boolean}).fast).toBe(true)
-    expect((grandchild as unknown as {parent: unknown}).parent).toBe(root)
-
-    const checkedRoot = new Container()
-    const checkedChild = checkedRoot.createScope()
-    const checkedGrandchild = checkedChild.createScope()
-    expect((checkedGrandchild as unknown as {fast: boolean}).fast).toBe(false)
-    expect((checkedGrandchild as unknown as {parent: unknown}).parent).toBe(checkedChild)
-
-    const explicitRoot = new Container({fast: false})
-    const explicitChild = explicitRoot.createScope()
-    const explicitGrandchild = explicitChild.createScope()
-    expect((explicitGrandchild as unknown as {fast: boolean}).fast).toBe(false)
-    expect((explicitGrandchild as unknown as {parent: unknown}).parent).toBe(explicitChild)
-  })
-
-  it('skips the lifetime guard — singleton may depend on a scoped service', () => {
-    /*
-     * Compile-time guard would normally reject this. We bypass via `as never`
-     * to model an `as`-cast escape; the default contract throws at runtime,
-     * while the fast contract constructs the singleton with the scoped dependency
-     */
-    class Holder {
-      constructor(public readonly cfg: AppConfig) {}
-    }
-    const c = new Container({fast: true})
-      .registerClass('cfg', AppConfig, [], 'scoped')
-      .registerClass('holder', Holder, ['cfg' as never], 'singleton')
-
-    const holder = c.get('holder')
-    expect(holder).toBeInstanceOf(Holder)
-    expect(holder.cfg).toBeInstanceOf(AppConfig)
-  })
-
-  it('skips local-transient lifetime guard inside a singleton', () => {
-    class Trans { public stamp = Math.random() }
-    class Svc { constructor(public readonly dep: Trans) {} }
-    const c = new Container({fast: true})
-      .registerClass('trans', Trans, [], 'transient')
-      .registerClass('svc', Svc, ['trans' as never], 'singleton')
-
-    expect(c.get('svc').dep).toBeInstanceOf(Trans)
-  })
-
-  it('transient self-cycle: stack overflows instead of throwing Circular dependency', () => {
-    class A { constructor(_a: A) {} }
-    const c = new Container({fast: true}) as Container<{
-      a: {type: A; lifetime: 'transient'}
-    }>
-    c.registerClass('a' as never, A, ['a' as never], 'transient')
-    expect(() => c.get('a')).toThrowError(RangeError)
-  })
-
-  it('factory returning undefined caches via UNDEFINED_MARKER', () => {
-    let calls = 0
-    const c = new Container({fast: true})
-      .registerFactory('nil', () => { calls++; return undefined }, 'singleton')
-
-    expect(c.get('nil')).toBeUndefined()
-    expect(c.get('nil')).toBeUndefined()
-    expect(calls).toBe(1)
-  })
-
-  it('transient registered on parent remains uncached', () => {
-    let calls = 0
-    const root = new Container({fast: true})
-      .registerFactory('counter', () => ({n: ++calls}), 'transient')
-    const child = root.createScope()
-
-    expect(child.get('counter').n).toBe(1)
-    expect(child.get('counter').n).toBe(2)
-    expect(calls).toBe(2)
-  })
-
-  it('defers owned de-duplication to teardown', () => {
-    let disposeCalls = 0
-    const shared = {dispose: () => { disposeCalls++ }}
-    const c = new Container({fast: true})
-      .registerFactory('a', () => shared)
-      .registerFactory('b', () => shared)
-    c.get('a')
-    c.get('b')
-    expect((c as unknown as {owned: unknown[]}).owned.length).toBe(2)
-
-    c[Symbol.dispose]()
-
-    expect(disposeCalls).toBe(1)
-  })
-
-  it('reads nested scopes directly from the immutable registry owner', () => {
-    const root = new Container({fast: true}).registerValue('value', 'root')
-    const middle = root.createScope()
-    const leaf = middle.createScope()
-    const leafState = leaf as unknown as {parent: unknown}
-
-    expect(leaf.get('value')).toBe('root')
-    expect(leafState.parent).toBe(root)
-
-    ;(middle as unknown as {registerValue: (key: string, value: string) => unknown})
-      .registerValue('value', 'middle')
-
-    expect(leaf.get('value')).toBe('root')
-  })
-
-  it('reports an unknown key directly from an immutable scope', () => {
-    const child = new Container({fast: true})
-      .registerValue('value', 1)
-      .createScope()
-
-    expect(() => (child as unknown as {get: (key: string) => unknown}).get('missing'))
-      .toThrowError('Key "missing" not found')
-  })
-
-  it('reports a disposed registry owner before the key has been cached', async () => {
-    const root = new Container({fast: true}).registerValue('value', 1)
-    const child = root.createScope()
-
-    await root.dispose()
-
-    expect(() => child.get('value'))
-      .toThrowError('Ancestor container is disposed (key: "value")')
-  })
-
-  it('preserves the disposed diagnostic', async () => {
-    const c = new Container({fast: true}).registerValue('value', 1)
-
-    await c.dispose()
-
-    expect(() => c.get('value')).toThrowError('Container is disposed (key: "value")')
-  })
-})
-
-/*
- * ────────────────────────────────────────────────────────────────────────────
- * Phase 10 — has
- * ────────────────────────────────────────────────────────────────────────────
- */
-
-describe('Phase 10 — has', () => {
+describe.each(runtimes)('%s has()', (_runtime, Container) => {
   it('returns true for a locally registered key', () => {
     const c = new Container().registerValue('x', 1)
     expect(c.has('x')).toBe(true)
@@ -1837,19 +1781,24 @@ describe('Phase 10 — has', () => {
     expect(root.has('logger')).toBe(true)
   })
 
-  it('does not resolve the key — get() afterwards still cleanly creates the instance', () => {
-    const root = new Container().registerClass('logger', ConsoleLogger, [])
+  it('does not resolve the key — get() afterwards still cleanly creates the instance', async () => {
+    let calls = 0
+    const root = new Container().registerFactory('logger', () => {
+      calls++
+      return new TrackableSync()
+    })
     const child = root.createScope()
 
     expect(child.has('logger')).toBe(true)
-    // has() must not populate `owned` on either container
-    expect((root as unknown as {owned: unknown[]}).owned).toHaveLength(0)
-    expect((child as unknown as {owned: unknown[]}).owned).toHaveLength(0)
+    expect(calls).toBe(0)
 
-    // get() resolves correctly and the instance is owned by the root (singleton)
     const inst = child.get('logger')
-    expect((root as unknown as {owned: unknown[]}).owned).toContain(inst)
-    expect((child as unknown as {owned: unknown[]}).owned).toHaveLength(0)
+    expect(calls).toBe(1)
+    expect(root.get('logger')).toBe(inst)
+    await child.dispose()
+    expect(inst.disposeCalls).toBe(0)
+    await root.dispose()
+    expect(inst.disposeCalls).toBe(1)
   })
 
   it('returns true for registerValue with an explicit undefined value', () => {
@@ -1858,11 +1807,7 @@ describe('Phase 10 — has', () => {
   })
 })
 
-describe.each([
-  ['default checked mutable', undefined],
-  ['explicit checked mutable', {fast: false}],
-  ['fast fixed', {fast: true}]
-] as const)('scope inputs — %s', (_contract, options) => {
+describe.each(runtimes)('%s scope inputs', (_runtime, Container) => {
   interface RequestContext {
     readonly requestId: string
   }
@@ -1887,7 +1832,7 @@ describe.each([
   it('seeds string, symbol, and explicit undefined inputs', () => {
     const request = {requestId: 'request'}
     const auth = {userId: 'user'}
-    const root = new Container(options)
+    const root = new Container()
       .declareScopeInputs<{
         request: RequestContext
         [AUTH]: AuthContext
@@ -1907,7 +1852,7 @@ describe.each([
   it('refines a partial child while isolating scoped instances', () => {
     const request = {requestId: 'request'}
     const auth = {userId: 'user'}
-    const root = new Container(options)
+    const root = new Container()
       .declareScopeInputs<{
         request: RequestContext
         auth: AuthContext
@@ -1933,7 +1878,7 @@ describe.each([
     const request = {requestId: 'request'}
     const another = {requestId: 'another'}
     const values = {request}
-    const root = new Container(options)
+    const root = new Container()
       .declareScopeInputs<{request: RequestContext}>()
     const scope = root.createScope(values)
 
@@ -1944,7 +1889,7 @@ describe.each([
 
   it('inherits inputs through zero-argument nested scopes', () => {
     const request = {requestId: 'request'}
-    const root = new Container(options)
+    const root = new Container()
       .declareScopeInputs<{request: RequestContext}>()
     const nested = root.createScope({request}).createScope()
 
@@ -1952,7 +1897,7 @@ describe.each([
   })
 
   it('does not expose inputs through has()', () => {
-    const root = new Container(options)
+    const root = new Container()
       .declareScopeInputs<{request: RequestContext}>()
     const scope = root.createScope({request: {requestId: 'request'}})
 
@@ -1969,7 +1914,7 @@ describe.each([
     }
 
     const input = new Input()
-    const root = new Container(options)
+    const root = new Container()
       .declareScopeInputs<{input: Input}>()
       .registerClass('service', OwnedService, ['input'], 'scoped')
     const scope = root.createScope({input})
@@ -1983,7 +1928,7 @@ describe.each([
 
   it('disposal of one child does not mutate a shared inherited snapshot', async () => {
     const request = {requestId: 'request'}
-    const root = new Container(options)
+    const root = new Container()
       .declareScopeInputs<{request: RequestContext}>()
     const parent = root.createScope({request})
     const first = parent.createScope()
@@ -1995,7 +1940,7 @@ describe.each([
   })
 
   it('dispatches deps-aware factories without resolving the deps tuple', () => {
-    const root = new Container(options)
+    const root = new Container()
       .declareScopeInputs<{request: RequestContext}>()
       .registerFactory(
         'requestId',
@@ -2011,31 +1956,7 @@ describe.each([
   })
 })
 
-describe('scope-input snapshot paths', () => {
-  it('keeps zero-input scope creation off the enumeration path', () => {
-    const ownKeys = vi.spyOn(Reflect, 'ownKeys')
-
-    try {
-      new Container().createScope().createScope()
-      expect(ownKeys).not.toHaveBeenCalled()
-    } finally {
-      ownKeys.mockRestore()
-    }
-  })
-
-  it('normalizes createScope({}) back to the zero-input path', () => {
-    const ownKeys = vi.spyOn(Reflect, 'ownKeys')
-
-    try {
-      const empty = new Container().createScope({})
-      empty.createScope()
-      expect(ownKeys).toHaveBeenCalledTimes(1)
-      expect((empty as unknown as {scopeInputs?: object}).scopeInputs).toBeUndefined()
-    } finally {
-      ownKeys.mockRestore()
-    }
-  })
-
+describe.each(runtimes)('%s scope-input snapshots', (_runtime, Container) => {
   it('keeps partial-child registrations visible after strict refinement', () => {
     class AuthService {
       constructor(readonly auth: {userId: string}) {}
@@ -2059,5 +1980,180 @@ describe('scope-input snapshot paths', () => {
   })
 })
 
+describe('development scope-input snapshots diagnostics', () => {
+  it('rejects re-provisioning an inherited input even without a runtime registration', () => {
+    const key = Symbol('input')
+    const parent = new Container().declareScopeInputs<{[key]: undefined; other: number}>()
+      .createScope({[key]: undefined})
+    const child = parent.createScope()
+
+    expect(() => Reflect.apply(child.createScope, child, [{[key]: 'replacement'}]))
+      .toThrow(/Key Symbol\(input\)#1 is already registered or supplied/)
+    const supplied = {
+      get [key]() {
+        Reflect.deleteProperty(supplied, key)
+        return 'replacement'
+      }
+    }
+    expect(() => Reflect.apply(child.createScope, child, [supplied]))
+      .toThrow(/Key Symbol\(input\)#1 is already registered or supplied/)
+    expect(child.createScope({other: 1}).get(key)).toBeUndefined()
+  })
+
+  it('rejects a registration added through a different alias before provision', () => {
+    const token = Symbol('input')
+    const root = new Container()
+    const declared = root.declareScopeInputs<{[token]: string}>()
+    const registered = root.registerValue(token, 42)
+
+    expect(() => declared.createScope({[token]: 'masked'}))
+      .toThrow(/Key Symbol\(input\)#1 is already registered/)
+    expect(registered.createScope().get(token)).toBe(42)
+  })
+
+  it('rejects a late ancestor collision with a symbol input inherited by a grandchild', () => {
+    const token = Symbol('input')
+    const root = new Container()
+    const parent = root.declareScopeInputs<{[token]: undefined; other: boolean}>()
+      .createScope({[token]: undefined})
+    const leaf = parent.createScope()
+    expect(() => root.registerFactory(token, () => 1))
+      .toThrow(/Key Symbol\(input\)#1 conflicts with a descendant/)
+    expect(leaf.get(token)).toBeUndefined()
+    expect(parent.createScope({other: true}).get('other')).toBe(true)
+  })
+})
+
+describe('production scope-input snapshots internals', () => {
+  const Container = Production
+
+  it('keeps zero-input scope creation off the enumeration path', () => {
+    const ownKeys = vi.spyOn(Reflect, 'ownKeys')
+
+    try {
+      new Container().createScope().createScope()
+      expect(ownKeys).not.toHaveBeenCalled()
+    } finally {
+      ownKeys.mockRestore()
+    }
+  })
+
+  it('normalizes createScope({}) back to the zero-input path', () => {
+    const ownKeys = vi.spyOn(Reflect, 'ownKeys')
+
+    try {
+      const empty = new Container().createScope({})
+      empty.createScope()
+      expect(ownKeys).toHaveBeenCalledTimes(1)
+      expect((empty as unknown as {scopeInputs?: object}).scopeInputs).toBeUndefined()
+    } finally {
+      ownKeys.mockRestore()
+    }
+  })
+})
+
 // Suppress unused warnings for imports used only in type tests
 void ({} as DependenciesMap)
+
+describe('development registration diagnostics are atomic', () => {
+  it('rejects all four registration methods through an older fluent alias', async () => {
+    const original = new Container()
+    const resource = new TrackableAsync()
+    const graph = original.registerFactory('service', () => resource, 'singleton', 'lazy')
+
+    expect(() => original.registerValue('service', undefined)).toThrow(/already registered/)
+    expect(() => original.registerFactory('service', async () => 'wrong')).toThrow(/already registered/)
+    expect(() => original.registerClass('newClass', TrackableAsync, [], 'singleton', 'lazy'))
+      .toThrow(/already registered/)
+    expect(() => original.registerAsyncFactory('newAsync', async () => 'wrong', [], 'singleton', 'lazy'))
+      .toThrow(/already registered/)
+    expect(() => Reflect.apply(original.registerFactory, original, ['same', () => 1, 'singleton', 'same']))
+      .toThrow(/both use "same"/)
+    expect(graph.has('newClass')).toBe(false)
+    expect(graph.has('newAsync')).toBe(false)
+    expect(graph.has('same')).toBe(false)
+    expect(graph.get('lazy').get()).toBe(resource)
+    expect(graph.get('service')).toBe(resource)
+
+    await graph.dispose()
+    await graph.dispose()
+    expect(resource.asyncDisposeCalls).toBe(1)
+  })
+
+  it('rejects collisions with supplied undefined and symbol inputs before writing either key', () => {
+    const key = Symbol('input')
+    const graph = new Container().declareScopeInputs<{request: undefined; [key]: number}>()
+    const scope = graph.createScope({request: undefined, [key]: 1})
+
+    expect(() => Reflect.apply(scope.registerValue, scope, ['request', 'wrong']))
+      .toThrow(/already registered/)
+    expect(() => Reflect.apply(scope.registerFactory, scope, ['fresh', () => 1, 'singleton', key]))
+      .toThrow(/already registered/)
+    expect(scope.get('request')).toBeUndefined()
+    expect(scope.get(key)).toBe(1)
+    expect(scope.has('fresh')).toBe(false)
+  })
+
+  it('keeps the original async classification when a sync dependency is registered twice', async () => {
+    const original = new Container()
+    const graph = original.registerValue('value', 1 as number)
+      .registerAsyncFactory('async', async (value: number) => value + 1, ['value'])
+
+    expect(() => original.registerAsyncFactory('value', async () => 'wrong', []))
+      .toThrow(/already registered/)
+    expect(await graph.getAsync('async')).toBe(2)
+  })
+})
+
+describe.each(runtimes)('%s registration snapshots dependency tuples', (_runtime, Container) => {
+  it('keeps the order and keys for 7 and 8 argument synchronous classes', () => {
+    const root = new Container().registerValue('left', 'L' as string).registerValue('right', 'R' as string)
+    const seven: ['left', 'right', 'left', 'right', 'left', 'right', 'left'] =
+      ['left', 'right', 'left', 'right', 'left', 'right', 'left']
+    const eight: [...typeof seven, 'right'] = [...seven, 'right']
+    class Seven {
+      readonly args: string[]
+      constructor(a: string, b: string, c: string, d: string, e: string, f: string, g: string) {
+        this.args = [a, b, c, d, e, f, g]
+      }
+    }
+    class Eight extends Seven {
+      constructor(a: string, b: string, c: string, d: string, e: string, f: string, g: string, h: string) {
+        super(a, b, c, d, e, f, g)
+        this.args.push(h)
+      }
+    }
+    const graph = root.registerClass('seven', Seven, seven).registerClass('eight', Eight, eight)
+    seven.reverse()
+    eight.splice(0, 8, 'right')
+
+    const scope = graph.createScope().createScope()
+    expect(scope.get('seven').args.join('')).toBe('LRLRLRL')
+    expect(scope.get('eight').args.join('')).toBe('LRLRLRLR')
+  })
+
+  it('keeps async positions and preserves Promise-valued sync dependencies', async () => {
+    const raw = Promise.resolve('raw')
+    const root = new Container().registerValue('raw', raw)
+      .registerAsyncFactory('ready', async () => 'ready', [])
+    const classDeps: ['raw', 'ready'] = ['raw', 'ready']
+    const factoryDeps: ['ready', 'raw'] = ['ready', 'raw']
+    const classInput: Readonly<typeof classDeps> = classDeps
+    const factoryInput: Readonly<typeof factoryDeps> = factoryDeps
+    class Pair {
+      constructor(readonly raw: Promise<string>, readonly ready: string) {}
+    }
+    const graph = root.registerClass('class', Pair, classInput)
+      .registerAsyncFactory('factory', async (ready: string, value: Promise<string>) => new Pair(value, ready), factoryInput)
+    classDeps.reverse()
+    factoryDeps.reverse()
+    factoryDeps.push('raw')
+
+    const scope = graph.createScope().createScope()
+    for (const key of ['class', 'factory'] as const) {
+      const pair = await scope.getAsync(key)
+      expect(pair.raw).toBe(raw)
+      expect(pair.ready).toBe('ready')
+    }
+  })
+})

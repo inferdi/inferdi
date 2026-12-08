@@ -20,27 +20,27 @@ function round(number, checked, fast) {
   return {
     round: number,
     subjectOrder: number === 1
-      ? [SUBJECT_NAMES.inferdiDefault, SUBJECT_NAMES.inferdiFast]
-      : [SUBJECT_NAMES.inferdiFast, SUBJECT_NAMES.inferdiDefault],
+      ? [SUBJECT_NAMES.inferdiProduction, SUBJECT_NAMES.inferdiDevelopment]
+      : [SUBJECT_NAMES.inferdiDevelopment, SUBJECT_NAMES.inferdiProduction],
     scenarios: [
       {
         id: 'hot-singleton',
         name: 'Hot singleton resolve',
         batchSize: 1,
-        subjectOrder: [SUBJECT_NAMES.inferdiDefault, SUBJECT_NAMES.inferdiFast],
+        subjectOrder: [SUBJECT_NAMES.inferdiProduction, SUBJECT_NAMES.inferdiDevelopment],
         results: [
-          result(SUBJECT_NAMES.inferdiDefault, 100),
-          result(SUBJECT_NAMES.inferdiFast, 101)
+          result(SUBJECT_NAMES.inferdiProduction, 100),
+          result(SUBJECT_NAMES.inferdiDevelopment, 101)
         ]
       },
       {
         id: 'registration',
         name: 'Registration',
         batchSize: 1,
-        subjectOrder: [SUBJECT_NAMES.inferdiDefault],
+        subjectOrder: [SUBJECT_NAMES.inferdiProduction],
         results: [
-          result(SUBJECT_NAMES.inferdiDefault, checked),
-          result(SUBJECT_NAMES.inferdiFast, fast)
+          result(SUBJECT_NAMES.inferdiProduction, checked),
+          result(SUBJECT_NAMES.inferdiDevelopment, fast)
         ]
       }
     ]
@@ -68,8 +68,8 @@ describe('benchmark report', () => {
 
   it('accepts the public 100/50 ms timing profile', () => {
     const subjectOrder = [
-      SUBJECT_NAMES.inferdiFast,
-      SUBJECT_NAMES.inferdiDefault,
+      SUBJECT_NAMES.inferdiDevelopment,
+      SUBJECT_NAMES.inferdiProduction,
       SUBJECT_NAMES.inversify,
       SUBJECT_NAMES.awilixProxy,
       SUBJECT_NAMES.awilixClassic,
@@ -149,10 +149,10 @@ describe('benchmark report', () => {
     )
 
     expect(first).toBe(second)
-    expect(first).toContain(`| ${SUBJECT_NAMES.inferdiDefault} | 12.000 | 2.000 | 1.00× |`)
-    expect(first).toContain(`| ${SUBJECT_NAMES.inferdiFast} | N/A | N/A | N/A |`)
+    expect(first).toContain(`| ${SUBJECT_NAMES.inferdiProduction} | 12.000 | 2.000 | 1.00× |`)
+    expect(first).toContain(`| ${SUBJECT_NAMES.inferdiDevelopment} | N/A | N/A | N/A |`)
     expect(first).toContain(
-      `| Scenario | ${SUBJECT_NAMES.inferdiDefault} | ${SUBJECT_NAMES.inferdiFast} |`
+      `| Scenario | ${SUBJECT_NAMES.inferdiProduction} | ${SUBJECT_NAMES.inferdiDevelopment} |`
     )
     expect(medianTable).toContain('| Hot singleton resolve | 100.00 | 101.00 |')
     expect(medianTable).toContain('| Registration | 12.000 | N/A |')

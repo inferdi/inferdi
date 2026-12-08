@@ -1,4 +1,5 @@
 import {describe, it, expectTypeOf} from 'vitest'
+import {Container as Testing} from '../src/testing'
 import {
   Container,
   type AsyncLazy,
@@ -11,7 +12,7 @@ import {
   type Spec,
   type WithRequirements,
   type SpecMap
-} from '../src/Container'
+} from '../src/production'
 import {
   type AsyncLazy as PublicAsyncLazy,
   type AsyncLazySpec as PublicAsyncLazySpec,
@@ -115,6 +116,29 @@ type UnsafeCompanionGraph = {
 declare const unsafeCompanionContainer: Container<UnsafeCompanionGraph>
 
 describe('async dependency graph types', () => {
+  it('infers callback arguments from dependency keys and preserves legacy Promises', () => {
+    const root = new Container()
+      .registerValue('config', {port: 80})
+      .registerFactory('legacy', () => Promise.resolve('ok'))
+      .registerAsyncFactory('remote', () => 42, [])
+      .registerAsyncFactory('derived', (config, legacy, remote) => {
+        expectTypeOf(config.port).toEqualTypeOf<80>()
+        expectTypeOf(legacy).toEqualTypeOf<Promise<string>>()
+        expectTypeOf(remote).toEqualTypeOf<number>()
+        return {total: config.port + remote, legacy}
+      }, ['config', 'legacy', 'remote'], undefined, 'derivedLazy')
+      .registerAsyncFactory('computed', config => config.port + 1, ['config'])
+      .registerAsyncFactory('scoped', config => config.port, ['config'], 'scoped')
+    expectTypeOf(root.get('derivedLazy')).toEqualTypeOf<AsyncLazy<{total: number; legacy: Promise<string>}>>()
+    expectTypeOf(root.getAsync('computed')).toEqualTypeOf<Promise<number>>()
+    expectTypeOf(root.createScope().getAsync('scoped')).toEqualTypeOf<Promise<80>>()
+    const empty: readonly 'config'[] = []
+    // @ts-expect-error — this variadic callback needs a required first position
+    root.registerAsyncFactory('required', (config: {port: number}, ...rest: {port: number}[]) => config.port, empty)
+    // @ts-expect-error — explicit undefined is never a registered dependency key
+    root.registerAsyncFactory('noKey', (value = 1) => value, [undefined])
+  })
+
   it('infers final service types for value, Promise, PromiseLike, and union results', () => {
     const maybeAsync = (): Database | Promise<Database> => new Database()
     const c = new Container()
@@ -226,7 +250,9 @@ describe('async dependency graph types', () => {
 
     const sync = new Container().registerValue('db', new Database())
     const mutableSyncDeps: ['db'] = ['db']
+    // @ts-expect-error — mutation could remove required constructor arguments
     sync.registerClass('syncRepository', Repository, mutableSyncDeps)
+    sync.registerClass('syncRepository', Repository, ['db'])
   })
 
   it('rejects duplicate async keys and lazy-key collisions', () => {
@@ -407,7 +433,7 @@ describe('async dependency graph types', () => {
   })
 
   it('accepts a ready override and rejects a Promise override', () => {
-    const c = new Container().registerAsyncFactory('db', async () => new Database(), [])
+    const c = new Testing().registerAsyncFactory('db', async () => new Database(), [])
 
     c.override('db', new Database())
     // @ts-expect-error — AsyncSpec stores the final Database type
@@ -439,7 +465,7 @@ describe('async dependency graph types', () => {
     void root.getAsync('service').catch(() => {})
 
     const dynamic = '' as string
-    if (root.has(dynamic)) {
+    if (dynamic === 'service' && root.has(dynamic)) {
       // @ts-expect-error — has() does not provide missing scope inputs
       void root.getAsync(dynamic).catch(() => {})
     }
@@ -450,27 +476,28 @@ describe('async dependency graph types', () => {
     expectTypeOf(scope.getAsync('service')).toEqualTypeOf<Promise<RequestService>>()
     expectTypeOf(nested.getAsync('service')).toEqualTypeOf<Promise<RequestService>>()
 
-    if (scope.has(dynamic)) {
+    if (dynamic === 'service' && scope.has(dynamic)) {
       scope.getAsync(dynamic)
       // @ts-expect-error — the narrowed key may still be async
       scope.get(dynamic)
     }
   })
 
-  it('keeps dynamic has() narrowing ready-aware and sync-aware', () => {
+  it('requires narrowing separately from the registration probe', () => {
     const c = new Container()
       .registerValue('config', new Config())
       .registerAsyncFactory('db', async () => new Database(), [])
     const dynamic = '' as string
 
     if (c.has(dynamic)) {
+      // @ts-expect-error — a runtime registration probe cannot select a typed key
       c.getAsync(dynamic)
-      // @ts-expect-error — the registered key may be async
-      c.get(dynamic)
-    }
-
-    if (c.has(dynamic) && dynamic === 'config') {
-      c.get(dynamic)
+      if (dynamic === 'db' || dynamic === 'config') {
+        c.getAsync(dynamic)
+        // @ts-expect-error — the selected key may be async
+        c.get(dynamic)
+      }
+      if (dynamic === 'config') c.get(dynamic)
     }
   })
 
@@ -517,11 +544,126 @@ describe('async dependency graph types', () => {
     const union = 'a' as 'a' | 'b'
     const unionContainer = new Container()
       .registerAsyncFactory(union, async () => new Database(), [])
-    expectTypeOf(unionContainer.getAsync(union)).toEqualTypeOf<Promise<Database>>()
+    // @ts-expect-error — neither candidate is a guaranteed async registration
+    unionContainer.getAsync(union)
+    // @ts-expect-error — either candidate may already be registered
+    unionContainer.registerAsyncFactory('b', async () => new Database(), [])
   })
 })
 
 describe('AsyncLazy type model', () => {
+  it('classifies optional, rest and union tuples by whether an async key must be present', () => {
+    class Optional {
+      constructor(readonly value = 5) {}
+    }
+    class Rest {
+      constructor(...readonlyValues: number[]) {}
+    }
+    class OptionalRest {
+      constructor(readonly value = 5, ...rest: number[]) {}
+    }
+    class Tail {
+      constructor(...values: [...number[], number]) {}
+    }
+    class HeadAndTail {
+      constructor(...values: [number, ...number[], number]) {}
+    }
+    class Downstream {
+      constructor(readonly input: Optional) {}
+    }
+
+    function build(
+      optional: readonly [value?: 'remote'],
+      rest: readonly 'remote'[],
+      optionalRest: readonly [value?: 'local', ...rest: 'remote'[]],
+      union: readonly [] | readonly ['remote'],
+      alwaysAsyncUnion: readonly ['remote'] | readonly ['local', 'remote'],
+      syncTail: readonly [...'remote'[], 'local'],
+      asyncTail: readonly [...'local'[], 'remote'],
+      asyncHeadAndTail: readonly ['local', ...'local'[], 'remote']
+    ) {
+      return new Container()
+        .registerAsyncFactory('remote', async () => 1, [])
+        .registerValue('local', 2)
+        .registerClass('optional', Optional, optional, undefined, 'optionalLazy')
+        .registerClass('rest', Rest, rest, undefined, 'restLazy')
+        .registerClass('optionalRest', OptionalRest, optionalRest, undefined, 'optionalRestLazy')
+        .registerClass('union', Rest, union, 'scoped', 'unionLazy')
+        .registerClass('alwaysAsyncUnion', Rest, alwaysAsyncUnion, undefined, 'alwaysAsyncUnionLazy')
+        .registerClass('syncTail', Tail, syncTail, undefined, 'syncTailLazy')
+        .registerClass('asyncTail', Tail, asyncTail, undefined, 'asyncTailLazy')
+        .registerClass('asyncHeadAndTail', HeadAndTail, asyncHeadAndTail, undefined, 'asyncHeadAndTailLazy')
+        .registerClass('downstream', Downstream, ['optional'], undefined, 'downstreamLazy')
+        .registerClass('syncOnly', Optional, [])
+    }
+
+    const c = build([], [], [], [], ['remote'], ['local'], ['remote'], ['local', 'remote'])
+    // @ts-expect-error — an omitted optional position can also contain an async key
+    c.get('optional')
+    // @ts-expect-error — mixed status propagates to consumers
+    c.get('downstream')
+    expectTypeOf(c.getAsync('optional')).toEqualTypeOf<Promise<Optional>>()
+    expectTypeOf(c.getAsync('downstream')).toEqualTypeOf<Promise<Downstream>>()
+    expectTypeOf(c.get('optionalLazy')).toEqualTypeOf<Lazy<Optional> | AsyncLazy<Optional>>()
+    expectTypeOf(c.get('restLazy')).toEqualTypeOf<Lazy<Rest> | AsyncLazy<Rest>>()
+    expectTypeOf(c.get('optionalRestLazy')).toEqualTypeOf<Lazy<OptionalRest> | AsyncLazy<OptionalRest>>()
+    // @ts-expect-error — a scoped companion must capture a child scope
+    c.get('unionLazy')
+    expectTypeOf(c.createScope().get('unionLazy')).toEqualTypeOf<Lazy<Rest> | AsyncLazy<Rest>>()
+    expectTypeOf(c.get('syncTailLazy')).toEqualTypeOf<Lazy<Tail> | AsyncLazy<Tail>>()
+    expectTypeOf(c.get('asyncTailLazy')).toEqualTypeOf<AsyncLazy<Tail>>()
+    expectTypeOf(c.get('alwaysAsyncUnionLazy')).toEqualTypeOf<AsyncLazy<Rest>>()
+    expectTypeOf(c.get('asyncHeadAndTailLazy')).toEqualTypeOf<AsyncLazy<HeadAndTail>>()
+    expectTypeOf(c.get('downstreamLazy')).toEqualTypeOf<Lazy<Downstream> | AsyncLazy<Downstream>>()
+    expectTypeOf(c.get('syncOnly')).toEqualTypeOf<Optional>()
+  })
+
+  it('propagates readiness from an optional scope input', () => {
+    class Optional {
+      constructor(readonly value = 5) {}
+    }
+    function build(deps: readonly [value?: 'input']) {
+      return new Container()
+        .declareScopeInputs<{input: number}>()
+        .registerClass('service', Optional, deps, 'scoped', 'serviceLazy')
+        .registerAsyncFactory('factory', (value: number = 5) => value, deps, 'scoped')
+    }
+    const root = build(['input'])
+    // @ts-expect-error — an input may be selected
+    root.get('service')
+    // @ts-expect-error — the companion has the same input requirements
+    root.get('serviceLazy')
+    // @ts-expect-error — async factories also require optional selected inputs
+    root.getAsync('factory')
+    const scope = root.createScope({input: 1})
+    expectTypeOf(scope.get('service')).toEqualTypeOf<Optional>()
+    expectTypeOf(scope.getAsync('factory')).toEqualTypeOf<Promise<number>>()
+  })
+
+  it('rejects a present undefined key with exact optional properties', () => {
+    class Optional {
+      constructor(readonly value = 5) {}
+    }
+    const c = new Container().registerValue('value', 1)
+    // @ts-expect-error — undefined is not a positional key
+    c.registerClass('service', Optional, [undefined], 'scoped', 'lazy')
+    // @ts-expect-error — undefined is not a positional key
+    c.registerAsyncFactory('factory', (value: number = 5) => value, [undefined], 'scoped', 'factoryLazy')
+  })
+
+  it('requires every tuple variant to be readonly when classifying async positions', () => {
+    class Optional {
+      constructor(readonly value = 5) {}
+    }
+    const c = new Container().registerAsyncFactory('a', () => 1, [])
+    function register(deps: readonly [] | ['a']) {
+      // @ts-expect-error — one tuple branch is mutable
+      c.registerClass('service', Optional, deps)
+      // @ts-expect-error — one tuple branch is mutable
+      c.registerAsyncFactory('factory', (value: number = 5) => value, deps)
+    }
+  })
+
   it('classifies every dependency position before aggregating class state', () => {
     const base = new Container()
       .registerValue('localDb', new Database())

@@ -160,11 +160,10 @@ function resolveAny<
 
 ## Contrato de entrada
 
-- Las declaraciones requieren claves string o symbol finitas y obligatorias. Se rechazan claves opcionales o numéricas, `__proto__`, index signatures amplias y unions con conjuntos de claves distintos.
+- Las declaraciones requieren claves string o symbol finitas y obligatorias. Se rechazan claves opcionales o numéricas, signaturas de índice, incluidos patrones de plantilla como ``req-${string}`` y unions con conjuntos de claves distintos.
 - Una propiedad obligatoria con valor `undefined` cuenta como proporcionada. InferDI comprueba la presencia de la propiedad, no su truthiness.
 - `createScope(inputs)` toma una copia superficial de las propiedades string y symbol propias y enumerables. Los getters y Proxy traps se ejecutan durante la copia; pasa un objeto de datos normal.
-- El schema de entradas solo existe en TypeScript. JavaScript, `any` o un cast pueden añadir claves desconocidas o tapar un registro en la caché del hijo.
-- `{fast: true}` admite el refinamiento de entradas, pero conserva su regla de grafo fijo: termina los registros antes del primer `.get()` o `.createScope()`.
+- Llama a `createScope(inputs)` fuera de los callbacks de los módulos. Los valores deben encajar en todas las ramas posibles del grafo, y cada clave proporcionada debe faltar en todas ellas. En ejecución se rechazan las claves de entrada con un registro visible, incluso si se registraron mediante otra referencia al constructor del grafo. El esquema solo existe en TypeScript. JavaScript, `any` y las aserciones de tipo pueden seguir proporcionando claves desconocidas o valores incorrectos.
 
 Consulta [Scopes y liberación de recursos](./scopes) para las reglas de propiedad y [Dependencias asíncronas](./async-dependencies) para servicios async que dependen de entradas de scope.
 

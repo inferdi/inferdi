@@ -1,4 +1,3 @@
-import type {ComponentProps, Key, ReactNode} from 'react'
 import {describe, expectTypeOf, it} from 'vitest'
 import {
   Container,
@@ -7,21 +6,10 @@ import {
 } from '@inferdi/inferdi'
 import {
   inferdiReact,
-  type InferdiGraphOf,
-  type InferdiProviderProps,
   type InferdiReactBinding,
-  type InferdiReactScopeBinding,
-  type InferdiReactScopeOptions,
-  type InferdiScope,
-  type InferdiScopeOf,
-  type InferdiScopeProviderBaseProps,
-  type InferdiScopeProviderProps,
-  type InferdiService,
   type InferdiStableAsyncKey,
   type InferdiStableSyncKey
 } from '../src/index'
-
-type IsAny<T> = 0 extends 1 & T ? true : false
 
 class SyncService {
   readonly kind = 'sync'
@@ -46,19 +34,18 @@ const ScopeDI = inferdiReact<typeof scope>()
 declare const broadKey: string
 declare const unionKey: 'left' | 'right'
 
-declare const mixed: Container<{
+type MixedGraph = {
   mixed: Spec<SyncService, 'scoped'> | AsyncSpec<AsyncService, 'scoped'>
   maybeTransient: Spec<SyncService, 'scoped'> | AsyncSpec<AsyncService, 'transient'>
-}>
+}
+declare const mixed: Container.Scope<MixedGraph>
 const MixedDI = inferdiReact<typeof mixed>()
 
 describe('@inferdi/react types', () => {
   it('preserves the exact container graph and service values', () => {
-    expectTypeOf<InferdiGraphOf<typeof scope>>().toEqualTypeOf<
-      InferdiGraphOf<InferdiProviderProps<typeof scope>['container']>
-    >()
-    expectTypeOf<InferdiService<typeof scope, 'singleton'>>().toEqualTypeOf<SyncService>()
-    expectTypeOf<InferdiScopeOf<typeof inputRoot>>().toMatchTypeOf<InferdiScope>()
+    expectTypeOf(ScopeDI.useContainer()).toEqualTypeOf<typeof scope>()
+    expectTypeOf(ScopeDI.useService('singleton')).toEqualTypeOf<SyncService>()
+    expectTypeOf<Container.Resolve<typeof scope>['singleton']>().toEqualTypeOf<SyncService>()
     expectTypeOf(ScopeDI).toMatchTypeOf<InferdiReactBinding<typeof scope>>()
   })
 
@@ -84,7 +71,7 @@ describe('@inferdi/react types', () => {
 
     ScopeDI.useAsyncService('asyncSingleton')
     ScopeDI.useAsyncService('asyncScoped')
-    MixedDI.useAsyncService('mixed')
+    expectTypeOf(MixedDI.useAsyncService('mixed')).toEqualTypeOf<SyncService | AsyncService>()
 
     // @ts-expect-error definitely synchronous services use useService
     ScopeDI.useAsyncService('singleton')
@@ -92,6 +79,21 @@ describe('@inferdi/react types', () => {
     ScopeDI.useAsyncService('asyncTransient')
     // @ts-expect-error a possibly transient union is rejected as a whole
     MixedDI.useAsyncService('maybeTransient')
+  })
+
+  it('requires a definite scope even when a mixed key is stable', () => {
+    const UncertainDI = inferdiReact<Container<MixedGraph>>()
+    // @ts-expect-error a possibly root container cannot resolve a scoped service
+    UncertainDI.useAsyncService('mixed')
+
+    const root = new Container().registerClass('scoped', SyncService, [], 'scoped')
+    const child = root.createScope()
+    const ChildDI = inferdiReact<typeof child>()
+    ChildDI.Provider({container: child})
+    // @ts-expect-error identical graph keys do not make a root usable as a scope
+    ChildDI.Provider({container: root})
+    // @ts-expect-error root bindings also retain their exact scope state
+    inferdiReact<typeof root>().Provider({container: child})
   })
 
   it('keeps async tuple positions exact and readonly', () => {
@@ -112,66 +114,26 @@ describe('@inferdi/react types', () => {
     RootDI.Provider({container: scope})
   })
 
-  it('infers managed no-input and input scope props', () => {
-    const defaultChild = ScopeDI.createScope()
-    type DefaultProps = ComponentProps<typeof defaultChild.ScopeProvider>
-    expectTypeOf<DefaultProps['scopeKey']>().toEqualTypeOf<Key | undefined>()
-
-    // @ts-expect-error no-input providers reject input
-    const invalidDefault: DefaultProps = {input: 'value'}
-    void invalidDefault
-
-    const requestChild = inferdiReact<typeof inputRoot>().createScope({
-      createScope: (parent, input: {requestId: string}) => parent.createScope(input)
-    })
-    expectTypeOf(requestChild.useService('requestValue')).toEqualTypeOf<string>()
-    type RequestProps = ComponentProps<typeof requestChild.ScopeProvider>
-    expectTypeOf<RequestProps['input']>().toEqualTypeOf<{requestId: string}>()
-    expectTypeOf<RequestProps['scopeKey']>().toEqualTypeOf<Key>()
-
-    // @ts-expect-error input-bearing providers require input and scopeKey
-    const missingInput: RequestProps = {}
-    void missingInput
-  })
-
-  it('rejects asynchronous scope creation', () => {
-    inferdiReact<typeof inputRoot>().createScope({
-      // @ts-expect-error managed ownership requires a synchronous scope result
-      createScope: async (parent) => parent.createScope()
-    })
-  })
-
-  it('supports symbol, broad, and union keys inherited from core', () => {
+  it('reads exact keys and excludes possible registrations inherited from core', () => {
     const token = Symbol('service')
     const symbolContainer = new Container().registerClass(token, SyncService, [])
     const SymbolDI = inferdiReact<typeof symbolContainer>()
     expectTypeOf(SymbolDI.useService(token)).toEqualTypeOf<SyncService>()
 
     const broadContainer = new Container().registerClass(broadKey, SyncService, [])
+    // @ts-expect-error — a broad key registers only one of its possible values
     inferdiReact<typeof broadContainer>().useService(broadKey)
 
     const unionContainer = new Container().registerClass(unionKey, SyncService, [])
-    inferdiReact<typeof unionContainer>().useService(unionKey)
+      .registerClass('stable', SyncService, [])
+    const UnionDI = inferdiReact<typeof unionContainer>()
+    expectTypeOf(UnionDI.useService('stable')).toEqualTypeOf<SyncService>()
+    // @ts-expect-error — neither member of the union is guaranteed
+    UnionDI.useService(unionKey)
   })
 
-  it('exports structural public contracts without graph widening or any', () => {
-    type ScopeOptions = InferdiReactScopeOptions<
-      typeof inputRoot,
-      typeof scope,
-      {requestId: string}
-    >
-    type ScopeBinding = InferdiReactScopeBinding<
-      typeof inputRoot,
-      typeof scope,
-      {requestId: string}
-    >
-
-    expectTypeOf<InferdiProviderProps<typeof scope>['container']>().toEqualTypeOf<typeof scope>()
-    expectTypeOf<InferdiScopeProviderBaseProps['fallback']>().toEqualTypeOf<ReactNode | undefined>()
-    expectTypeOf<InferdiScopeProviderProps<void>['input']>().toEqualTypeOf<undefined>()
-    expectTypeOf<Parameters<ScopeOptions['createScope']>[0]>().toEqualTypeOf<typeof inputRoot>()
-    expectTypeOf<ReturnType<ScopeOptions['createScope']>>().toEqualTypeOf<typeof scope>()
-    expectTypeOf<ScopeBinding['Provider']>().toEqualTypeOf<InferdiReactBinding<typeof scope>['Provider']>()
-    expectTypeOf<IsAny<InferdiGraphOf<typeof scope>>>().toEqualTypeOf<false>()
+  it('keeps scope ownership out of the root binding', () => {
+    // @ts-expect-error managed ownership is accessed through /scopes
+    ScopeDI.createScope()
   })
 })

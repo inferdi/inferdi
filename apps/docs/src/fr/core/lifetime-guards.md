@@ -8,7 +8,7 @@ InferDI propose trois durées de vie :
 | `scoped` | une fois par scope enfant | scope enfant | oui |
 | `transient` | à chaque résolution | aucun | non |
 
-Résous les clés `scoped` depuis un enfant créé par `createScope()`. Le mode par défaut refuse leur résolution depuis le conteneur racine.
+Résous les services `scoped` dans le scope enfant renvoyé par `createScope()`. Le runtime de développement signale une lecture à la racine avec `SCOPE_REQUIRED`. Un scope parent ou intermédiaire peut encore enregistrer une clé libre tant que ses descendants sont ouverts.
 
 ## La règle de durée de vie
 
@@ -31,9 +31,6 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-TypeScript refuse cet enregistrement dans tous les modes d’exécution. Si une assertion contourne les types, le mode par défaut refuse également cette relation à l’exécution.
+Le développement détecte les cycles synchrones et les violations de durée de vie dans un même arbre, y compris pour les services de courte durée en cache. Utilise `getAsync()` pour les services asynchrones déclaratifs.
 
 Les entrées de scope déclarées comptent comme des dépendances scoped. Enregistre les consommateurs de requêtes, contextes d’authentification, locataires ou données de jobs en `scoped` ou `transient` ; le compilateur refuse un consommateur singleton. Voir [Entrées de scope](./scope-inputs).
-
-Les vérifications à l’exécution dépendent du contrat du conteneur. Voir les [Options du conteneur](../reference/api#container-options) pour les modes par défaut et `fast`.
-

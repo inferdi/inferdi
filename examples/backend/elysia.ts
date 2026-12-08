@@ -1,22 +1,25 @@
 import { Elysia } from 'elysia'
-import { inferdiElysia } from '@inferdi/elysia'
+import { inferdiElysia, type InferdiElysiaOptions } from '@inferdi/elysia'
 
 import {
   buildRootContainer,
-  createRequestScope
+  createRequestScope,
+  type RequestContainer
 } from '../_shared/container.js'
 
 const root = buildRootContainer()
 
+const options = {
+  container: root,
+  createScope: (parent, { request }) =>
+    createRequestScope(parent, {
+      requestId: crypto.randomUUID(),
+      userId: request.headers.get('x-user-id') ?? undefined
+    })
+} satisfies InferdiElysiaOptions<typeof root, 'di', RequestContainer>
+
 export const app = new Elysia()
-  .use(inferdiElysia({
-    container: root,
-    createScope: (root, { request }) =>
-      createRequestScope(root, {
-        requestId: crypto.randomUUID(),
-        userId: request.headers.get('x-user-id') ?? undefined
-      })
-  }))
+  .use(inferdiElysia(options))
   .get('/users/:id', async ({ params, di }) => {
     const users = await di.getAsync('users')
     return users.profile(params.id)

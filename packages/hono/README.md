@@ -13,6 +13,8 @@ Compiler-checked services meet Hono context, with typed scopes and explicit clea
 
 [Get started](https://inferdi.com/adapters/hono) · [InferDI](https://inferdi.com) · [All integrations](https://inferdi.com/adapters/)
 
+For Elysia, use [Elysia 1](https://inferdi.com/adapters/elysia) `^1.4.20` with [`@inferdi/elysia`](https://www.npmjs.com/package/@inferdi/elysia) or [Elysia 2](https://inferdi.com/adapters/elysia2) `2.0.0-rc.7` with [`@inferdi/elysia2`](https://www.npmjs.com/package/@inferdi/elysia2).
+
 **Read the docs in your language**
 
 [English](https://inferdi.com/adapters/hono) · [中文](https://inferdi.com/zh/adapters/hono) · [日本語](https://inferdi.com/ja/adapters/hono) · [Español](https://inferdi.com/es/adapters/hono) · [Русский](https://inferdi.com/ru/adapters/hono) · [Deutsch](https://inferdi.com/de/adapters/hono) · [Français](https://inferdi.com/fr/adapters/hono)
@@ -27,7 +29,7 @@ InferDI is a TypeScript dependency injection container that checks how your serv
 
 **Keep your business logic yours.** Choose implementations explicitly where you assemble the application. Services receive ordinary constructor or function arguments, with no InferDI imports, decorators or metadata. You can test them directly and keep business policy independent of the framework and container. Reusable modules, lazy resolution and typed overrides support composition as the application grows.
 
-**Fast resolution, compact core.** InferDI core has zero runtime dependencies, an enforced budget under 3 KiB gzip and a single `Map.get()` fast path for cached services. In the [recorded core cached-singleton benchmark](https://github.com/inferdi/inferdi/blob/main/benchmarks/results/public-2026-08-17T16-46-00-483Z.json), default InferDI is **1.76× to 13.05× faster** than the compared containers, with runtime checks enabled. These are core operation measurements; adapter overhead and application performance depend on the workload. [Explore the benchmarks](https://inferdi.com/guide/performance).
+**Fast resolution, compact core.** InferDI core has zero runtime dependencies. The production runtime resolves a local cache hit with one `Map.get()`. Development checks the graph and lifecycle. The benchmark measures core operations. [InferDI 7.0 benchmark data](https://github.com/inferdi/inferdi/blob/main/benchmarks/results/public-2026-12-07T12-40-34-447Z.json) · [Performance guide](https://inferdi.com/guide/performance)
 
 Static checks cover the declared graph within TypeScript’s limits; casts can bypass them and structurally identical dependency types remain interchangeable.
 
@@ -47,9 +49,36 @@ The skip applies to successful requests; a request failure overrides it. Setting
 
 If setup fails after scope creation, the middleware releases that scope and surfaces only the original setup error. Cleanup failures go to `onDisposeError` or `console.error`.
 
+`InferdiHonoOptions<typeof root>` defaults to the Hono `Env` and the `di` key. In `createScope`, the context still has its upstream variables. In `setupScope`, `c.var[key]` is the newly exposed scope. Use a different key if your upstream Hono environment already declares an incompatible type for that slot.
+
+A literal key guarantees a context variable. Narrow or check a dynamic key’s optional slot before reading its services.
+
+### Choose a separate scope key
+
+The adapter rejects an incompatible slot type supplied to it. A slot declared only on the application is checked at runtime. Move the InferDI scope to a separate key such as `requestScope` to preserve upstream `di`.
+
+With a root that registers `label`, the handler can use both values.
+
+```ts
+const app = new Hono<{Variables: {di: string}}>()
+  .use(async (c, next) => {
+    c.set('di', 'upstream')
+    await next()
+  })
+  .use(inferdiHono({container: root, key: 'requestScope'}))
+  .get('/', (c) => c.json({
+    source: c.var.di.toUpperCase(),
+    service: c.var.requestScope.get('label')
+  }))
+```
+
+The adapter checks the selected key before creating a scope and again before exposing it. It accepts `undefined` or a value with a callable `dispose()`. Any other value produces a key-specific error and stays in place. If a factory has already created a scope, the adapter disposes it through the exposure-failure path before reporting the collision.
+
 ## Get started
 
-Hono 4 · Node.js 16+ when using Node · TypeScript 5.2+ · InferDI 6
+Hono 4 · Node.js 16.9+ with host Fetch APIs · TypeScript 5.2+ · InferDI 7
+
+The Node host must supply Fetch classes such as `Request` and `Response`. If you use `@hono/node-server`, follow that package’s Node.js requirements.
 
 Available on [npm](https://www.npmjs.com/package/@inferdi/hono) and [JSR](https://jsr.io/@inferdi/hono), alongside [`@inferdi/inferdi`](https://www.npmjs.com/package/@inferdi/inferdi).
 

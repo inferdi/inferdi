@@ -1,5 +1,8 @@
+import {Container as Development} from '../src/development'
 import {bench, describe} from 'vitest'
-import {Container, type SpecMap} from '../src/Container'
+import {Container, type SpecMap} from '../src/production'
+
+const createContainer = (development: boolean): Container => development ? new Development() : new Container()
 
 export let sink: unknown
 
@@ -56,7 +59,7 @@ function buildDeepContainer(): {container: Container<SpecMap<DeepDeps>>; topKey:
    * keys through `as never` bypasses Exclude<K, keyof T> (for the benchmark only
    * runtime matters, not type-safety of the registration loop)
    */
-  const container = new Container<SpecMap<DeepDeps>>()
+  const container = new Container() as unknown as Container<SpecMap<DeepDeps>>
 
   // level0 — foundation, no dependencies
   container.registerFactory('level0' as never, () => ({level: 0}))
@@ -243,7 +246,7 @@ interface RuntimeBenchContainer {
 }
 
 function buildParentTransient(strict: boolean, depth = 1): RuntimeBenchContainer {
-  let container = new Container(strict ? {} : {fast: true})
+  let container = createContainer(strict)
     .registerFactory('service', () => ({value: 1}), 'transient')
 
   for (let i = 0; i < depth; i++) {
@@ -254,7 +257,7 @@ function buildParentTransient(strict: boolean, depth = 1): RuntimeBenchContainer
 }
 
 function buildOwnedScopeRoot(strict: boolean): RuntimeBenchContainer {
-  const root = new Container(strict ? {} : {fast: true}) as unknown as RuntimeBenchContainer
+  const root = createContainer(strict) as unknown as RuntimeBenchContainer
 
   for (let i = 0; i < 16; i++) {
     root.registerFactory(`service${i}`, () => ({dispose: () => {}}), 'scoped')
@@ -293,7 +296,7 @@ describe('scope lookup and ownership hot paths', () => {
   )
 
   bench(
-    `parent transient lookup, fast direct registry x${HOT_BATCH_SIZE}`,
+    `parent transient lookup, production x${HOT_BATCH_SIZE}`,
     batched(() => fastParentTransient.get('service'))
   )
 
@@ -342,6 +345,26 @@ describe('lazy overhead', () => {
     `container.get("targetLazy") (new transient wrapper) x${HOT_BATCH_SIZE}`,
     batched(() => c.get('targetLazy'))
   )
+})
+
+describe('module resolver', () => {
+  for (const development of [false, true]) {
+    const name = development ? 'development' : 'production'
+    const root = createContainer(development)
+      .registerValue('seed', 40)
+      .registerFactory('request', r => r.get('seed') + 1, 'scoped')
+      .use(view => view.registerFactory('service', r => r.get('request') + 1, 'scoped', 'serviceLazy'))
+    const scope = root.createScope()
+    const lazy = scope.get('serviceLazy')
+    if (lazy.get() !== 42) throw new Error('Invalid scoped module fixture')
+
+    bench(`${name}: first scoped module resolve`, () => {
+      const request = root.createScope()
+      sink = request.get('service')
+      request[Symbol.dispose]()
+    })
+    bench(`${name}: module lazy cached target x${HOT_BATCH_SIZE}`, batched(() => lazy.get()))
+  }
 })
 
 /*
@@ -457,7 +480,7 @@ describe('fan-out (wide graph)', () => {
 
 describe('error paths', () => {
   // Standalone container — `get('missing')` will walk up (no parent), then throw
-  const emptyC = new Container<SpecMap<Record<string, unknown>>>()
+  const emptyC = new Container() as unknown as Container<SpecMap<Record<string, unknown>>>
 
   bench('get() missing key → throw "Key not found"', () => {
     try {
@@ -526,7 +549,7 @@ function buildDeepSymbolContainer(): {
   topKey: symbol
 } {
   type Deps = Record<symbol, {level: number}>
-  const container = new Container<SpecMap<Deps>>()
+  const container = new Container() as unknown as Container<SpecMap<Deps>>
   const keys: symbol[] = [Symbol('level0')]
 
   container.registerFactory(keys[0]! as never, () => ({level: 0}))

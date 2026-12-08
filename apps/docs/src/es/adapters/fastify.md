@@ -5,7 +5,7 @@
 ## Instalación
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/fastify fastify
+pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ```
 
 ```ts
@@ -33,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 const app = Fastify()
@@ -58,7 +59,7 @@ declare module 'fastify' {
 
 await app.register(inferdiFastify, {
   container: root,
-  createScope: (_root, request) => openRequestScope(request),
+  createScope: (_root: RootContainer, request: FastifyRequest) => openRequestScope(request),
   disposeRootOnClose: true
 })
 
@@ -106,7 +107,7 @@ El modo solo raíz no instala ninguna decoración de petición ni ningún hook d
 - Un fallo de configuración libera el scope a medio construir y expone solo el error original de configuración.
 - Los hooks de limpieza observan `request.di` mientras se ejecutan.
 - Una petición fallida ignora `skipInferdiDispose` y igualmente libera, sujeto a `autoDispose`.
-- La limpieza por aborto del cliente se ejecuta en `onRequestAbort` después de que se haya expuesto un scope.
+- Si el cliente se desconecta antes de que termine la respuesta, el evento `close` de la respuesta nativa inicia la limpieza. Si la preparación sigue en curso, el adaptador libera el scope cuando termina sin entregarlo a la ruta.
 - Los errores de liberación de la raíz se propagan a través de `fastify.close()` solo cuando `disposeRootOnClose` está activado.
 
 Con `autoDispose: false` o un predicado que devuelve `false`, `request.di` sigue disponible tras procesar la respuesta o el cierre de la conexión para que la aplicación pueda liberar el scope retenido.

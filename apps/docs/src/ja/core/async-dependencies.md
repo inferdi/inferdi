@@ -133,9 +133,9 @@ try {
 
 コンテナ所有の async リソースでは `await using`、`dispose()`、`Symbol.asyncDispose` を使えます。同期 `using` はキャッシュ済み Promise を展開できないため、誤用として報告します。
 
-同期破棄はこのエラーをスローする前に、キャッシュ済みネイティブ Promise へ rejection observer を追加します。後から reject しても `unhandledRejection` にはなりません。Promise の完了は待たず、カスタム thenable も assimilate しません。
+同期破棄では、キャッシュ済みのネイティブ Promise と、呼び出し済みの破棄メソッドが返したネイティブ Promise の拒否を可能な範囲で監視します。カスタム thenable は開始しません。
 
-singleton または scoped の初期化が失敗すると、rejected Promise はキャッシュに残り、InferDI は自動で再試行しません。後続の依存が preflight 中に失敗しても、開始済みの初期化はキャッシュと所有権の状態を維持します。
+singleton または scoped の初期化が失敗すると、rejected Promise はキャッシュに残り、InferDI は自動で再試行しません。後続の依存が preflight 中に失敗しても、開始済みの初期化はキャッシュと所有権の状態を維持します。 InferDI は取得済みのクラスやファクトリの初期化 Promise の拒否を、可能な範囲で監視します。`registerValue()`、スコープ入力、`.override()` で渡した Promise は引き続き呼び出し側が管理します。
 
 依存の失敗は、複数のキャッシュ済み初期化 Promise へ伝播する場合があります。非同期破棄は同じ `Error` オブジェクトを一度だけ報告します。異なるオブジェクトは、同じメッセージでも別々の `AggregateError` cause として保持されます。
 
@@ -160,7 +160,9 @@ const monitor = await legacy.getAsync('monitor')
 
 ## 動的な境界
 
-- `registerAsyncFactory` には readonly の依存タプルを渡します。async キーを選ぶ可能性がある `registerClass` でも readonly が必要です。InferDI は async 位置を一度だけ分類し、タプル参照を保持します。inline literal は readonly として推論されます。
+- オプショナル要素、可変長の rest、タプルのユニオンによって同期と非同期の両方が可能なら、クラスの解決には `getAsync()` を使います。コンパニオンの型は `Lazy<Class> | AsyncLazy<Class>` です。すべてのタプル候補に、常に非同期キーを選ぶ必須位置があれば、クラスは必ず非同期になります。
+- 指定する各位置依存は文字列またはシンボルのキーである必要があります。`exactOptionalPropertyTypes` が無効な場合は、省略を `readonly [] | readonly ["db"]` のような長さの異なるタプルのユニオンで表します。
+- `registerAsyncFactory` には readonly の依存タプルを渡します。async キーを選ぶ可能性がある `registerClass` でも readonly が必要です。InferDI は登録時に依存キーの順序を記録します。inline literal は readonly として推論されます。
 - 宣言的 cycle と cold lifetime 違反は同期 preflight 中に失敗します。Promise 境界の後で capture したコンテナを呼ぶと動的エッジになり、この分析の対象外です。
 - `AsyncLazy<T>` は解決を遅延しますが、retry、cancellation、rollback は追加しません。
 - 後の依存が preflight 中に失敗しても、先に始まった初期化はキャッシュと所有権の状態を維持します。開始済み async transient は teardown handle なしで動き続ける場合があります。
@@ -189,3 +191,5 @@ container.get('database') // [!code error]
 const database = await container.getAsync('database')
 //    ^?
 ```
+
+依存タプルを持つファクトリーのリゾルバーは、自身の登録に従って読み取りを検査します。`await` の後も同様です。別途キャプチャーしたコンテナーからの読み取りも DI 操作として検査されます。どの非同期初期化から呼ばれたかを特定できない場合があります。

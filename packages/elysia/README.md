@@ -13,6 +13,8 @@ Connect InferDI’s compiler-checked graph to Elysia with request scopes and val
 
 [Get started](https://inferdi.com/adapters/elysia) · [InferDI](https://inferdi.com) · [All integrations](https://inferdi.com/adapters/)
 
+For [Elysia 2](https://inferdi.com/adapters/elysia2) `2.0.0-rc.7`, use [`@inferdi/elysia2`](https://www.npmjs.com/package/@inferdi/elysia2).
+
 **Read the docs in your language**
 
 [English](https://inferdi.com/adapters/elysia) · [中文](https://inferdi.com/zh/adapters/elysia) · [日本語](https://inferdi.com/ja/adapters/elysia) · [Español](https://inferdi.com/es/adapters/elysia) · [Русский](https://inferdi.com/ru/adapters/elysia) · [Deutsch](https://inferdi.com/de/adapters/elysia) · [Français](https://inferdi.com/fr/adapters/elysia)
@@ -27,7 +29,7 @@ InferDI is a TypeScript dependency injection container that checks how your serv
 
 **Keep your business logic yours.** Choose implementations explicitly where you assemble the application. Services receive ordinary constructor or function arguments, with no InferDI imports, decorators or metadata. You can test them directly and keep business policy independent of the framework and container. Reusable modules, lazy resolution and typed overrides support composition as the application grows.
 
-**Fast resolution, compact core.** InferDI core has zero runtime dependencies, an enforced budget under 3 KiB gzip and a single `Map.get()` fast path for cached services. In the [recorded core cached-singleton benchmark](https://github.com/inferdi/inferdi/blob/main/benchmarks/results/public-2026-08-17T16-46-00-483Z.json), default InferDI is **1.76× to 13.05× faster** than the compared containers, with runtime checks enabled. These are core operation measurements; adapter overhead and application performance depend on the workload. [Explore the benchmarks](https://inferdi.com/guide/performance).
+**Fast resolution, compact core.** InferDI core has zero runtime dependencies. The production runtime resolves a local cache hit with one `Map.get()`. Development checks the graph and lifecycle. The benchmark measures core operations. [InferDI 7.0 benchmark data](https://github.com/inferdi/inferdi/blob/main/benchmarks/results/public-2026-12-07T12-40-34-447Z.json) · [Performance guide](https://inferdi.com/guide/performance)
 
 Static checks cover the declared graph within TypeScript’s limits; casts can bypass them and structurally identical dependency types remain interchangeable.
 
@@ -41,19 +43,21 @@ Static checks cover the declared graph within TypeScript’s limits; casts can b
 
 ## Lifecycle essentials
 
-Cleanup runs from `onAfterResponse`. A streaming response can reach that hook before the stream drains. If scoped services are used after the route returns, call `skipInferdiDispose(context)` and dispose the scope when that work ends. Request errors override the skip; `autoDispose: false` or a predicate returning `false` keeps manual ownership.
+Cleanup runs from `onAfterResponse`. A streaming response can reach that hook before the stream drains. If scoped services are used after the route returns, call `skipInferdiDispose(context)` and dispose the scope when that work ends. Errors observed by the adapter’s `onError` override the skip. Register the plugin before a response-producing `onError` so it can observe those errors. `autoDispose: false` or a predicate returning `false` keeps manual ownership.
 
 **Cleanup depends on Elysia reaching its response hook.** If an abort or process exit prevents that, the adapter cannot release scope-held resources. The root container always remains application-owned.
 
-Setup failure releases the unfinished scope and surfaces the original error. Cleanup failures go to `onDisposeError` or `console.error`; they do not replace the response or setup error.
+Failure in either setup hook releases the unfinished scope immediately, even when automatic disposal is disabled, and surfaces the original error. In validated setup each plugin sees its own scope under its key, including when another plugin uses the same key. Cleanup failures go to `onDisposeError` or `console.error`; they do not replace the response or setup error.
+
+`InferdiElysiaOptions<typeof root>` defaults to `di`. For a custom literal key with a refined scope, specify both types in the options and pass those options to `inferdiElysia`. Dynamic keys expose an optional slot for each possibility. Choose a key outside Elysia’s context fields and the reserved keys `phase`, `error`, `__proto__`, `constructor` and `prototype`.
 
 ## Get started
 
-Elysia 1.4+ within v1 · Node.js 20+ when using Node · TypeScript 5.2+ · InferDI 6
+Elysia `^1.4.20` · Node.js 20+ when using Node · TypeScript 5.4+ · InferDI 7
 
 Available on [npm](https://www.npmjs.com/package/@inferdi/elysia) and [JSR](https://jsr.io/@inferdi/elysia), alongside [`@inferdi/inferdi`](https://www.npmjs.com/package/@inferdi/inferdi).
 
-**[Read the Elysia guide →](https://inferdi.com/adapters/elysia)**
+**[Read the Elysia 1 guide →](https://inferdi.com/adapters/elysia)**
 
 Installation, typed routes, validated setup, root-only mode and streaming are covered in the guide.
 

@@ -78,11 +78,15 @@ new Container()
 
 Usa `.override()` cuando una prueba sustituya un servicio de forma intencionada. Conserva el contenedor devuelto por cada registro; una referencia anterior no contiene el estado de los nodos posteriores. [Malas prácticas](./bad-practices#stale-builder-references) muestra el problema.
 
-La comprobación de unicidad cubre todos los valores posibles del tipo de la clave. Después de registrar `'dsn'`, una clave de tipo `'dsn' | 'replica'` se rechaza porque podría sobrescribir `'dsn'` en runtime. Los tipos amplios `string` y `symbol` siguen disponibles si no se solapan con el grafo conocido, aunque también reducen la precisión del tipo del grafo.
+La comprobación de colisiones cubre tanto las claves conocidas como las que pudo ocupar una llamada anterior. Después de registrar una clave de tipo `'dsn' | 'replica'`, ambos nombres quedan reservados. La resolución tipada y las dependencias solo admiten claves conocidas. La regla también se aplica a `string`, `symbol` y los patrones de literales de plantilla.
+
+TypeScript puede considerar que dos patrones de literales de plantilla se solapan aunque sus prefijos sean distintos. Registrar una clave de tipo `` `plugin:${string}` `` puede bloquear otra de tipo `` `other:${string}` ``.
+
+El runtime de desarrollo rechaza las colisiones con registros existentes o entradas de scope ya suministradas, incluidas las provocadas por un registro posterior en un ancestro. Producción presupone un grafo válido.
 
 ## Claves dinámicas
 
-`.get()` comprueba directamente las claves literales. Acota con `.has()` una clave obtenida en runtime:
+Antes de resolver una clave obtenida en tiempo de ejecución, compárala con las claves declaradas en el grafo.
 
 ```ts twoslash
 import { Container } from '@inferdi/inferdi'
@@ -93,12 +97,12 @@ const container = new Container()
 
 declare const key: string | symbol
 
-if (container.has(key)) {
+if (key === 'answer' || key === 'name') {
   await container.getAsync(key)
 }
 ```
 
-`.has()` demuestra que la clave está registrada. No demuestra que las entradas de scope pendientes estén listas ni que `.get()` pueda aceptar una clave asíncrona.
+`.has()` devuelve un booleano que indica si existe un registro en tiempo de ejecución. Un scope hijo con comprobaciones puede observar el registro posterior de una clave en el padre aunque su grafo estático no la incluya.
 
 ## El tiempo de vida en el tipo
 
@@ -121,7 +125,7 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-El contrato de runtime predeterminado repite las comprobaciones de ciclos y tiempos de vida para capturar casts, claves dinámicas y contenedores externos que TypeScript no puede analizar. `{ fast: true }` es otro contrato para grafos fijos, con menos comprobaciones en runtime.
+Desarrollo detecta ciclos síncronos y problemas de tiempo de vida dentro del mismo árbol, incluso si el servicio de vida corta está en caché. Usa `getAsync()` para resolver registros asíncronos declarativos.
 
 ## Preparación y estado async
 

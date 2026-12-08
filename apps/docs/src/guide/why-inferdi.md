@@ -1,60 +1,70 @@
+---
+description: "Why choose InferDI for TypeScript? Check dependency graphs at compile time, diagnose runtime wiring in development, and ship a compact production container."
+---
+
 # Why InferDI
 
-Manual constructor injection is a sound starting point. It keeps dependencies visible and lets TypeScript check one construction call at a time. InferDI becomes useful when the application graph grows beyond a few calls and you also need lifetime, scope, async-readiness, module, and disposal rules.
+Choose InferDI when you want TypeScript to check how your application fits together and you need a container to manage instances across requests, jobs, or other lifecycles. You write the wiring in ordinary TypeScript, exercise it with detailed diagnostics in development, and deploy the same composition code with a smaller production runtime.
 
-## Composition checked as one graph
+## Check the dependency graph in your editor {#composition-checked-as-one-graph}
 
-Each registration returns a new container type. That type records the known keys, service types, lifetimes, async state, and missing scope inputs. A later registration cannot silently ask for an unknown key, pass an incompatible constructor argument, duplicate a key, or make a singleton capture shorter-lived state.
+A container can return a typed `AuditLog` and still know very little about how it was assembled. InferDI carries each declared key, service type, lifetime, and readiness requirement forward in the type of the container. TypeScript can check the next registration against the graph you have already built.
 
 ```ts twoslash
+// @errors: 2554
 import { Container } from '@inferdi/inferdi'
 
-class Database {
-  find(id: string) {
-    return { id }
-  }
+class RequestContext {
+  requestId = ''
 }
 
-class UserService {
-  constructor(readonly database: Database) {}
+class AuditLog {
+  constructor(readonly context: RequestContext) {}
 }
 
-const app = new Container()
-  .registerClass('database', Database, [])
-  .registerClass('users', UserService, ['database'])
-
-const users = app.get('users')
-//    ^?
+new Container()
+  .registerClass('requestContext', RequestContext, [], 'scoped')
+  .registerClass('auditLog', AuditLog, ['requestContext']) // [!code error]
 ```
 
-This accumulated state is why InferDI describes the graph as the type. Modules retain the same requirements when composition is split across files.
+The constructor argument has the right type. The lifetime is the problem. `auditLog` defaults to singleton and would retain request state across requests. TypeScript flags the registration. Give the audit log the `scoped` lifetime if it needs request context. The compiler can also catch missing or duplicate keys, incompatible constructor arguments, and reads that need async resolution or inputs the scope has yet to receive. A service refactor can surface broken wiring in the editor before you invoke a route. [Type Safety](../core/type-safety)
 
-## What it adds to manual wiring
+## One API. One contract. Two optimized runtimes.
 
-Manual wiring already checks `new UserService(database)`. It does not, by itself, track which registrations are scoped, which services become async through their dependencies, whether a reusable module's requirements match, or which cached resources a scope owns. InferDI adds those graph-wide contracts and lifecycle behavior while keeping the choices explicit.
+TypeScript checks the graph you can describe in types. Some facts depend on execution, such as which branch writes a key or whether a captured scope is still open. Run your application’s composition and lifecycle tests with the development runtime. If a callback reads an already cached service through a scope whose parent has closed, development reports `CONTAINER_DISPOSED`. Its errors can identify the operation, service key, and resolution path when available.
 
-You still write assembly code. That is intentional: reviewers can see which implementation was selected and in what order its dependencies arrive.
+Development and production are separate implementations of the same application contract. For a valid graph, both preserve the same instance reuse, Promise identity, initialization order, and resource ownership. The loader chooses an implementation when it resolves the package entry. Development can track resolution paths and inspect cached reads. Production ships the code needed for resolution and cleanup, free of diagnostic bookkeeping and mode switches.
 
-## A small runtime with real work
+Exercise the same graph with both runtimes and verify your build. [Development and Production](./runtime-selection)
 
-Core has zero runtime dependencies, requires no decorators or metadata reflection, and uses no proxy-based resolution. Its production bundle has an enforced budget below 3 KiB gzip. A cached resolve starts with one `Map.get()`; explicit `undefined` values use an internal marker rather than a second lookup.
+## Keep production resolution small {#a-small-runtime-with-real-work}
 
-Types disappear after compilation, but the container still registers providers, creates objects, maintains caches, reports runtime errors, and disposes owned resources. The default mode keeps runtime cycle and lifetime diagnostics. `{ fast: true }` is an opt-in fixed-graph contract that removes some of those checks.
+When `get()` finds the key in the current container’s cache, production returns it after one `Map.get()`. It can skip the registry lookup and constructor call. On a miss, the container follows the registrations you wrote, resolves the declared dependencies, and caches instances according to their lifetime. The core has zero runtime dependencies, and resolution uses neither metadata reflection nor proxies.
 
-## Business logic stays ordinary
+InferDI 7.0’s production ESM entry bundles to **9,021 bytes minified and 3,210 bytes gzip** (esbuild, Node 16 target).
 
-Domain services receive normal constructor or function arguments. They do not need to import InferDI or accept a resolver. The container belongs in the composition root and at lifecycle boundaries, where the application chooses implementations and opens scopes.
+[Performance](./performance) compares the two runtimes and describes what these measurements cover.
 
-This makes direct unit tests boring in the best way: instantiate a service with a fake dependency. Replacing InferDI would still require rewriting registrations and framework glue, but business rules can remain untouched when that boundary has been respected. [Composition Root](./composition-root) shows the complete split.
+## Keep the container at the composition root {#business-logic-stays-ordinary}
 
-## Explicit scopes and ownership
+<span id="what-it-adds-to-manual-wiring"></span>
 
-A scope can represent an HTTP request, job, tenant operation, or any bounded unit of work. The container disposes cached class and factory results that it owns. Values, overrides, scope inputs, and transient results remain owned by the caller. Parent and child containers never dispose each other automatically.
+Manual constructor injection is a sound choice for a small graph. It gives you explicit dependencies and checks each `new` call. As the graph grows, you also have to coordinate which instances to reuse, which are ready in a given scope, and who closes them. InferDI gives that assembly code a graph-wide contract while keeping the classes and functions you already write.
 
-Framework adapters connect these rules to React, Fastify, Hono, Koa, Express, and Elysia without adding framework behavior to core.
+Choose implementations and list their dependencies in the composition root. Your services receive ordinary arguments and can stay independent of container imports, decorators, and service lookups. A unit test can construct a service with a fake dependency. Changing a registration or switching frameworks stays a concern of composition and integration code. [Composition Root](./composition-root)
 
-## Where the guarantees stop
+## Give each unit of work a lifetime {#explicit-scopes-and-ownership}
 
-TypeScript remains structurally typed. Identical shapes are interchangeable unless you brand values, and `any` or casts can bypass checks. Broad runtime keys reduce graph precision. Dynamic dependency reads after an `await` cannot join synchronous call-stack cycle tracking.
+A request scope can inherit a shared client and supply its own request context. The graph types track when that context is available. You can declare an asynchronously initialized client so its class consumers resolve asynchronously too, or declare a lazy dependency to defer lookup until it is used. As the application grows, typed modules let you move registrations into separate files while checking each module’s requirements where you compose it.
 
-InferDI does not discover architecture, repair dependency cycles, prevent every resource leak, or make every application faster. It checks the relationships you declare and keeps the runtime mechanism small. Continue with the [Quick Start](./quick-start) or inspect the concrete [Type Safety](../core/type-safety) diagnostics.
+Lifetimes also give resources an owner. The cache owner releases its disposable class and factory instances when you close it. Values you supply and transient results stay caller-owned. That gives you a place to share an instance and a clear point to release it. [Scopes and Disposal](../core/scopes) · [Async Dependencies](../core/async-dependencies) · [Lazy Injection](../core/lazy-injection) · [Modules](../core/modules)
+
+## Use the lifecycle your framework already provides
+
+In Fastify, Hono, Koa, Express, and Elysia, the adapters expose a typed container or request scope and can release owned scopes at the framework’s supported lifecycle boundary. In React, a provider exposes an application-owned container to typed hooks, with an optional managed scope provider for client-side ownership. You keep your framework’s routing and rendering, and the same composition code can serve an HTTP entry point or a worker. [Framework Adapters](../adapters/)
+
+## Know where the DI contract ends {#where-the-guarantees-stop}
+
+InferDI checks declared dependencies, their availability, and the lifecycle operations it can observe. TypeScript’s structural types establish compatibility of shape. Your application still chooses what those values mean, validates domain inputs, and decides when work begins and ends. Development diagnostics can trace DI operations, with visibility limited by what the runtime can observe across arbitrary asynchronous code.
+
+Build a graph and see where those checks appear. [Quick Start](./quick-start)

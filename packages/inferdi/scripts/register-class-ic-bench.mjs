@@ -30,8 +30,8 @@ function createCtorPools(size = POOL_SIZES[POOL_SIZES.length - 1]) {
   )
 }
 
-function buildFixture(Container, ctorPools, arity, poolSize, kind, strict) {
-  const container = new Container(strict ? {} : {fast: true})
+function buildFixture(create, ctorPools, arity, poolSize, kind, strict) {
+  const container = create(strict)
   const deps = Array.from({length: arity}, (_, index) => `dep${index}`)
   const dependencySum = arity * (arity + 1) / 2
 
@@ -104,7 +104,9 @@ function compareScenario(name, baselineFn, candidateFn, warmup, iterations, roun
 
 async function importContainer(artifact, role) {
   const url = `${pathToFileURL(resolve(artifact)).href}?role=${role}`
-  return (await import(url)).Container
+  const {Container} = await import(url)
+  const legacy = 'fast' in new Container()
+  return legacy ? (checked) => new Container({fast: !checked}) : () => new Container()
 }
 
 async function compare(baselineArtifact, candidateArtifact) {

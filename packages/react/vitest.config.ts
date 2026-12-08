@@ -10,7 +10,7 @@ export default defineConfig({
     setupFiles: ['__tests__/setup.ts'],
     coverage: {
       provider: 'v8',
-      include: ['src/index.ts'],
+      include: ['src/**/*.ts'],
       reporter: ['text', 'lcov', 'html'],
       thresholds: {
         lines: 100,

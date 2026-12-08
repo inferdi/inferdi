@@ -1,55 +1,50 @@
 # バッドプラクティス
 
-`register*` を呼び出した後は、そのメソッドが返したコンテナ参照を使い続けてください。古い参照は同じランタイムコンテナを指していても、古いグラフ型を保持しています。
+登録や `.use()` の呼び出しごとに、返されたコンテナーを使います。古い参照は同じ実行時オブジェクトを指しますが、グラフの型は以前のままです。`@inferdi/inferdi/development` でグラフの組み立てと破棄を実行すると、コンテナーが観測できる違反を検出できます。
+
+<h6 id="stale-builder-references" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
 
 ## 古い参照を再利用する
 
-各 `register*` メソッドはコンテナを変更し、拡張されたジェネリック型を持つ同じオブジェクトを返します。TypeScript は戻り値の型を拡張しますが、呼び出し前に作られた参照の型は変更しません。
+登録は実行時オブジェクトを更新し、具体化されたグラフ型で同じオブジェクトを返します。ここでは `base` の型が空のグラフのままなので、重複登録もコンパイルを通ります。開発用ランタイムは登録を変更する前に `KEY_COLLISION` を投げます。
 
 ```ts
-class Consumer {
-  constructor(readonly dependency: number) {}
-}
+import { Container } from '@inferdi/inferdi/development'
 
 const base = new Container()
-const syncGraph = base
-  .registerValue('dependency', 1)
-  .registerClass('consumer', Consumer, ['dependency'])
-
-// base の型は Container<{}> のままなのでコンパイルできます。
-base.registerAsyncFactory('dependency', async () => 2, [])
-
-// TypeScript は number と判断しますが、新しい登録は Promise<number> を渡します。
-syncGraph.get('consumer').dependency
+const app = base.registerValue('port', 8080)
+base.registerValue('port', 8081) // [!code error]
 ```
-
-`base` と `syncGraph` は同じオブジェクトを指します。最後の呼び出しは `dependency` のランタイム登録を上書きしますが、`syncGraph` の型は元の同期グラフを表したままです。上書き前に登録されたクラスも以前の依存関係分類を保持します。
 
 ## コンパイラが許可する理由
 
-重複キーの検査は、現在の参照が持つグラフ型のキーを使います。`syncGraph` の型には `dependency` が含まれるため、`syncGraph` から同じキーを登録すると型エラーになります。`base` の型は `Container<{}>` のままで、`keyof T` は `never` です。
-
-TypeScript は、可変オブジェクトを指すすべての別名についてジェネリック引数を更新しません。また、登録後の `base` を使用済みとして扱える linear type や affine type もありません。InferDI は古い参照を追跡するための registry 検索を各登録に追加しません。この検査は、正しく構築されたグラフにもコストを加えるためです。
+TypeScript はメソッドを呼び出した参照のグラフ型でキーの重複を確認します。`app` の型には `port` があるため、こちらから同じ登録をすると型エラーになります。可変オブジェクトが更新されても、TypeScript は別の参照のグラフ型を更新できません。本番用ランタイムは有効なグラフを前提とし、重複登録の結果は未規定です。
 
 ## 最新の戻り値を使う
 
-1 本の呼び出しチェーンでグラフを構築し、その結果を使います。
+```ts twoslash
+import { Container } from '@inferdi/inferdi'
 
-```ts
-const container = new Container()
-  .registerValue('dependency', 1)
-  .registerClass('consumer', Consumer, ['dependency'])
+const app = new Container()
+  .registerValue('port', 8080)
+  .registerFactory('serverUrl', (c) => `http://localhost:${c.get('port')}`, ['port'])
 
-container.get('consumer')
+app.get('serverUrl')
 ```
 
-`register*` の戻り値を無視して、古い参照から登録を続けないでください。モジュールも最後の登録が返したコンテナを返す必要があります。[モジュール](./modules)も参照してください。
+各登録と `.use()` の戻り値を使います。モジュールでは渡された `ModuleContainer` を通じて登録し、最後の登録の戻り値を返してください。すべての分岐で同じ出力キーを追加します。[モジュール](./modules)を参照してください。
+
+祖先に空いているキーを後から追加すると、既存の子スコープにも実行時に見えます。子スコープの型は作成時のグラフを表したままで、`.has()` は登録の有無を真偽値で返すだけです。新しいキーへ型付きでアクセスするコードでは、具体化された親の参照から新しいスコープを作成してください。
 
 ## `register*` を置き換え API として使わない
 
-本番用グラフを構築するときは、各キーの実装を一度だけ選びます。設定に応じて実装を選ぶ場合は、通常の条件分岐か `.use()` を使ってください。
+組み立て時に実装を選び、同じ分岐では各キーを一度だけ登録します。開発用ランタイムは主キー、遅延コンパニオン、供給済みのスコープ入力の重複を検出します。開いた子孫スコープのキーと衝突する祖先の後続登録も対象です。
 
-テストでは、置き換え後も元のライフタイム、遅延モード、非同期モードを保てる場合に限り、解決前に `.override()` を使用できます。`.override()` で同期登録を宣言的な非同期登録へ変換することはできません。[テストとオーバーライド](./testing)も参照してください。
+テストフィクスチャでは `@inferdi/inferdi/testing` から `Container` を読み込み、グラフを解決する前に `.override()` を適用します。元のサービス型に適合する値を使い、該当する場合は遅延ラッパーの型も合わせます。ローカルな `registerValue()` の値はすでにキャッシュされているので、フィクスチャの構築時に別の値を渡してください。[テストとオーバーライド](./testing)を参照してください。
+
+## Promise 値を非同期登録として扱う
+
+`registerFactory()` で登録したファクトリーが返す Promise は同期サービスの値です。依存するコンストラクターは Promise 自体を受け取ります。InferDI が初期化を待ち、その結果を必要とするサービスに渡すには、依存を明示して `registerAsyncFactory()` を使い、`getAsync()` で解決してください。[非同期依存](./async-dependencies)を参照してください。
 
 ## ビジネスロジックでの Service Locator
 
@@ -69,7 +64,7 @@ class UserController {
 }
 ```
 
-組み立てコードで必要な resolver-aware factory は構成ルートに置きます。
+コンストラクターやファクトリーの依存はタプルで宣言します。組み立てにリゾルバー付きのファクトリーが必要なら、コールバックに渡されるリゾルバーを使います。外側から捕捉したコンテナーを使うと、別のリクエストスコープからサービスを取得したり、依存関係がグラフ型に現れなかったりします。
 
 ## グローバルなリクエストスコープ
 
@@ -81,14 +76,15 @@ let currentScope = root.createScope({ request }) // [!code warning]
 async function handle(request: Request) {
   const scope = root.createScope({ request }) // [!code focus]
   try {
-    return await scope.getAsync('handler')
+    const handler = await scope.getAsync('handler')
+    return await handler.run()
   } finally {
     await scope.dispose()
   }
 }
 ```
 
-フレームワークアダプターは同じ所有権規則を保ったまま、この境界を自動化します。
+ハンドラーの終了後もストリームやバックグラウンド処理がスコープのサービスを使う場合は、その処理が終わるまでスコープを開いたままにします。アプリケーションが破棄を引き受ける場合は、[アダプターのライフサイクル](../adapters/)に従ってください。
 
 ## 具体的なコンテナー型を失う
 
@@ -102,18 +98,21 @@ const buildContainer = () => new Container() // [!code ++]
 type AppContainer = ReturnType<typeof buildContainer>
 ```
 
-アプリケーションが所有するコンテナーとスコープの alias には `ReturnType` を使い、generic arguments を手作業で再現しないでください。
+実際にコンテナーを組み立てる関数やスコープを作る関数に `ReturnType` を使います。名前付きモジュールには `satisfies Module<Requirements, Provides>` を使うと、公開インターフェースを確認しつつ、テストでのオーバーライドに必要な推論型を保持できます。[モジュール](./modules)を参照してください。
 
 ## 所有権を失う
 
 対応する cleanup なしでスコープを作ると、所有する scoped インスタンスが解放されません。作成と同じライフサイクル境界で cleanup します。
 
 ```ts
-const scope = root.createScope({ request }) // [!code warning]
-return scope.get('handler').run()
-
-await using ownedScope = root.createScope({ request }) // [!code focus]
-return ownedScope.get('handler').run()
+async function handle(request: Request) {
+  const scope = root.createScope({ request }) // [!code --]
+  await using scope = root.createScope({ request }) // [!code ++]
+  const handler = await scope.getAsync('handler')
+  return await handler.run()
+}
 ```
 
-toolchain が `await using` を使えない場合は、`try/finally` と `await scope.dispose()` を使います。values、overrides、scope inputs、transient の結果は呼び出し元が所有し、それぞれの cleanup 方針が必要です。
+所有するサービスの初期化や破棄が非同期になり得る場合は、`await using` または `try/finally` と `await scope.dispose()` を使います。作業が終わってから、スコープを開いたコードが破棄を開始します。ファクトリーや破棄メソッドが自分の所有元の破棄を待つと、デッドロックすることがあります。
+
+シャットダウン時は、祖先より先に各子スコープを個別に閉じます。親を閉じた後も、子は自身のリソースを破棄する責任を持ちます。閉じた分岐からの新しい解決は、子のキャッシュにあるサービスでも契約違反です。ファクトリーやクラスが生成した破棄可能なリソースを所有できるキャッシュは一つです。値、オーバーライド、スコープ入力、transient の結果は呼び出し元が所有します。[スコープと破棄](./scopes)を参照してください。

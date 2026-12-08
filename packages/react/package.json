@@ -1,6 +1,6 @@
 {
   "name": "@inferdi/react",
-  "version": "6.1.1",
+  "version": "7.0.0",
   "description": "React 19 provider, hooks, and managed scope adapter for InferDI.",
   "keywords": [
     "typescript",
@@ -42,6 +42,16 @@
         "default": "./dist/index.cjs"
       }
     },
+    "./scopes": {
+      "import": {
+        "types": "./dist/scopes.d.ts",
+        "default": "./dist/scopes.js"
+      },
+      "require": {
+        "types": "./dist/scopes.d.cts",
+        "default": "./dist/scopes.cjs"
+      }
+    },
     "./package.json": "./package.json"
   },
   "files": [
@@ -54,19 +64,19 @@
     "node": ">=16.0.0"
   },
   "peerDependencies": {
-    "@inferdi/inferdi": "^6.0.0",
+    "@inferdi/inferdi": "^7.0.0",
     "react": ">=19.2.8 <20"
   },
   "devDependencies": {
     "@inferdi/inferdi": "workspace:*",
     "@types/node": "^25.0.0",
-    "@types/react": "19.2.14",
-    "@types/react-dom": "^19.2.3",
+    "@types/react": "19.3.3",
+    "@types/react-dom": "^19.3.0",
     "@vitest/coverage-v8": "^4.1.12",
     "esbuild": "0.28.1",
     "jsdom": "26.1.0",
-    "react": "19.2.8",
-    "react-dom": "19.2.8",
+    "react": "19.3.1",
+    "react-dom": "19.3.1",
     "tsup": "^8.3.0",
     "typescript": "^5.6.0",
     "vitest": "^4.1.12"

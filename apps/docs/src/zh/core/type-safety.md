@@ -78,11 +78,15 @@ new Container()
 
 测试需要有意替换服务时使用 `.override()`。每次注册后都要保留返回的新容器；旧引用没有后续节点的图状态。[不良实践](./bad-practices#stale-builder-references)展示了这种错误。
 
-唯一性检查会覆盖键类型的全部候选值。注册 `'dsn'` 后，类型为 `'dsn' | 'replica'` 的候选键会被拒绝，因为运行时值可能覆盖 `'dsn'`。宽泛的 `string` 和 `symbol` 在不与已知图重叠时仍然可用，但宽泛键也会降低整张图的类型精度。
+冲突检查会考虑已确定的键，以及之前可能注册过的键。使用 `'dsn' | 'replica'` 注册后，两个名称都不能再次注册。类型化的解析和依赖声明只接受已确定的键。`string`、`symbol` 和模板字面量模式也遵循同一规则。
+
+即使前缀不同，TypeScript 也可能判定两个模板字面量模式存在交集。因此，注册类型为 `` `plugin:${string}` `` 的键可能会阻止之后注册类型为 `` `other:${string}` `` 的键。
+
+开发运行时会拒绝与现有注册或已提供的作用域输入冲突的操作，包括祖先后续注册时引入的冲突。生产运行时假定图有效。
 
 ## 动态键
 
-`.get()` 直接检查字面量键。运行时获得的键应先用 `.has()` 收窄：
+解析之前，先将运行时取得的键与已声明的图键比较。
 
 ```ts twoslash
 import { Container } from '@inferdi/inferdi'
@@ -93,12 +97,12 @@ const container = new Container()
 
 declare const key: string | symbol
 
-if (container.has(key)) {
+if (key === 'answer' || key === 'name') {
   await container.getAsync(key)
 }
 ```
 
-`.has()` 只证明键已注册。它不能证明缺少的作用域输入已经就绪，也不能让同步 `.get()` 接受异步键。
+`.has()` 返回布尔值，用于查询运行时注册。受检查的子作用域可以通过 `.has()` 查到父容器后来注册的键，即使该键未出现在子作用域的静态类型中。
 
 ## 类型中的生命周期
 
@@ -121,7 +125,7 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-默认运行时契约会再次检查循环和生命周期，用来捕捉类型转换、动态键和 TypeScript 无法分析的外部容器引用。`{ fast: true }` 是另一套固定图契约，运行时检查更少。
+开发运行时检查同一棵树中的同步循环及生命周期违规，包括缓存命中的短生命周期服务。通过 `getAsync()` 解析声明为异步的服务。
 
 ## 就绪状态与异步状态
 

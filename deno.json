@@ -1,0 +1,12 @@
+{
+  "workspace": [
+    "./packages/inferdi",
+    "./packages/fastify",
+    "./packages/hono",
+    "./packages/koa",
+    "./packages/express",
+    "./packages/elysia",
+    "./packages/elysia2",
+    "./packages/react"
+  ]
+}

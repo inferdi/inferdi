@@ -8,7 +8,7 @@ InferDI 提供三种生命周期：
 | `scoped` | 每个子作用域创建一次 | 子作用域 | 是 |
 | `transient` | 每次解析都创建 | 从不缓存 | 否 |
 
-请从 `createScope()` 返回的子容器解析 `scoped` 键。默认的检查契约会拒绝从根容器解析这些键。
+在 `createScope()` 返回的子作用域中解析 `scoped` 服务。从根容器读取时，开发运行时会报告 `SCOPE_REQUIRED`。子作用域存续期间，父作用域或中间作用域仍可注册空闲键。
 
 ## 生命周期规则
 
@@ -31,13 +31,10 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-无论选择哪种运行时契约，TypeScript 都会拒绝该注册。在默认的检查契约下，如果类型转换绕过了类型系统，运行时也会拒绝同样的形态。
+开发运行时检查同一棵树中的同步循环及生命周期违规，包括缓存命中的短生命周期服务。通过 `getAsync()` 解析声明为异步的服务。
 
 声明的作用域输入属于 scoped 依赖。读取请求、认证上下文、租户或任务载荷的服务应注册为 `scoped` 或 `transient`；编译器会在运行前拒绝 singleton 消费方。参见[作用域输入](./scope-inputs)。
 
 <!-- Preserve deep links from before the container-option sections moved -->
 <h6 id="默认运行时检查" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
 <h6 id="fast-true" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
-
-运行时是否执行这些检查取决于容器契约。默认契约与 fast 契约的准确行为见
-[容器选项](../reference/api#容器选项)。

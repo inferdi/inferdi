@@ -1,7 +1,7 @@
 import { defineConfig } from 'tsup'
 
 export default defineConfig({
-  entry: { index: 'src/index.ts' },
+  entry: {production: 'src/production.ts', development: 'src/development.ts'},
   format: ['esm', 'cjs'],
   dts: {
     banner: '/// <reference lib="esnext.disposable" />'

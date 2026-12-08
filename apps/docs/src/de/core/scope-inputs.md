@@ -160,11 +160,10 @@ function resolveAny<
 
 ## Eingabevertrag
 
-- Deklarationen erfordern endliche, verpflichtende String- oder Symbolschlüssel. Optionale und numerische Schlüssel, `__proto__`, breite Indexsignaturen und Unions mit unterschiedlichen Schlüsselmengen werden abgelehnt.
+- Deklarationen erfordern endliche, verpflichtende String- oder Symbolschlüssel. Optionale und numerische Schlüssel, Indexsignaturen einschließlich Template-Literal-Mustern wie ``req-${string}`` und Unions mit unterschiedlichen Schlüsselmengen werden abgelehnt.
 - Ein vorhandenes Pflichtfeld mit Wert `undefined` gilt als bereitgestellt. Entscheidend ist die Existenz der Eigenschaft, nicht ihr Wahrheitswert.
 - `createScope(inputs)` erstellt eine flache Momentaufnahme aufzählbarer eigener String- und Symboleigenschaften. Getter und Proxy-Traps werden dabei ausgeführt; übergib daher ein passives Datenobjekt.
-- Das Eingabeschema existiert nur in TypeScript. JavaScript, `any` oder Casts können unbekannte Schlüssel hinzufügen oder eine Registrierung im Kind-Cache überschatten.
-- `{fast: true}` unterstützt Eingabeverfeinerung, behält aber seinen festen Graphen: Beende Registrierungen vor dem ersten `.get()` oder `.createScope()`.
+- Rufe `createScope(inputs)` außerhalb von Modul-Callbacks auf. Werte müssen zu jedem möglichen Graphzweig passen, und jeder übergebene Schlüssel muss in allen Zweigen noch fehlen. In der Entwicklungslaufzeit werden Eingabeschlüssel mit sichtbarer Registrierung abgelehnt, auch wenn sie über eine andere Builder-Referenz registriert wurden. Das Eingabeschema existiert nur in TypeScript. JavaScript, `any` und Casts können weiterhin unbekannte Schlüssel oder falsche Werte übergeben.
 
 [Scopes und Freigabe](./scopes) erläutert die Ressourcenverantwortung, [Asynchrone Abhängigkeiten](./async-dependencies) behandelt asynchrone Services mit Scope-Eingaben.
 

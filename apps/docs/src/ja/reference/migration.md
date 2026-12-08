@@ -2,6 +2,26 @@
 
 InferDI は破壊的変更をメジャーバージョンごとに記録しています。信頼できる情報源は引き続き [`packages/inferdi/MIGRATION.md`](https://github.com/inferdi/inferdi/blob/main/packages/inferdi/MIGRATION.md) ですが、現在のマイグレーションパスをここに要約します。
 
+## 7.0 への移行
+
+コンストラクター引数と `ContainerOptions` のインポートを削除してください。`.override()` を使うテストでは `@inferdi/inferdi/testing` からインポートします。どちらのランタイムも親のチェーンを保持し、子スコープの作成後に未使用のキーを追加できます。
+
+グラフの検証例とビルドの確認手順は、[開発用と本番用のランタイム](../guide/runtime-selection)を参照してください。
+
+npm では、ローダーが `development` 条件を有効にすると `@inferdi/inferdi` は開発用ランタイムを選びます。それ以外では本番用を選びます。ルートの型宣言はどちらでもアプリケーション API を公開します。JSR のルートは本番用です。
+
+インストール済みの `@inferdi/*` パッケージを 6.1.1 から 7.0.0 へ一緒に更新してください。
+
+- `.override()` は、候補となるすべてのキーのサービス型に対して置き換えの値をチェックします。サービス固有の値を選ぶ前にキーの型を絞り込んでください。キーと値のタプルのユニオンを中継する関数では、先頭要素でタプルの型を絞り込んでから渡します。 [テストとオーバーライド](../core/testing)
+- テスト用の上書きとスコープ入力の提供は、`.use()` のコールバックの外で、型の確定したグラフに対して行います。入力には有限のリテラルキーか一意の symbol キーを使います。分岐ごとに同じキーへ異なる型を登録する場合は、具体的な分岐で上書きします。
+- ユニオン型、広い型、パターン型でキーを登録すると、その候補が予約されます。実装を選ぶだけなら固定キーを使います。有限個の名前から選ぶ場合は、登録前に型を絞り込み、その分岐から読み取り関数を返します。任意の名前はアプリケーション側のレジストリで管理します。モジュールの出力候補は `Module` の第 3 型引数で宣言します。 [API](./api)
+- `.has()` は真偽値を返します。`.get()` や `.getAsync()` の前に動的キーをグラフ内のキーと比較してください。`.use()` の各分岐は同じ新規キーを追加する必要があります。
+- `new Container()` は空のグラフから始まります。登録メソッドでグラフを構築し、構築済みのコンテナの型には `Container<Graph>` を使います。 指定する各位置依存は文字列またはシンボルのキーである必要があります。`exactOptionalPropertyTypes` が無効な場合は、省略を `readonly [] | readonly ["db"]` のような長さの異なるタプルのユニオンで表します。
+- `.use<OutputMap>(fn)` を `.use(fn)` または `.use<typeof fn>(fn)` に置き換えてください。明示的な `.use<Requirements, Provides, PossibleKeys>(fn)` は引き続き使えます。 `ModuleContainer` ビューから登録し、そのビューを同期的に返します。別のオブジェクトを返すと開発ランタイムは `MODULE_RESULT` を報告します。完了済みの登録は残ります。コールバックが要求できるのは `ModuleContainer` にあるプロパティです。 [モジュール](../core/modules)
+- `Spec` は同期グラフエントリーを表します。同期エントリーの型を手書きする場合は、`Spec` を使うか `readonly async: false` を追加してください。宣言的な非同期エントリーには `AsyncSpec` を使い、同期と非同期の両方があり得るキーは `getAsync()` で解決してください。
+- `AppDI.createScope()` は、`@inferdi/react/scopes` の `inferdiReactScope(AppDI, {createScope: (parent) => parent.createScope()})` に置き換えます。`setupScope` で非同期の初期化をしていた場合は、宣言的な非同期サービスを Suspense と組み合わせます。初期化が終わるまで利用を待たせる場合は、アプリケーション側でスコープを作成・準備し、準備ができてから `Provider` に渡します。破棄もアプリケーション側で行います。`disposeScope` の代わりにコンテナーの破棄プロトコルを使うこともできます。オプションの `onDisposeError` は同期的に `undefined` を返す必要があります。
+- Hono と Koa の setup フックは公開済みのスコープを受け取ります。アダプターの呼び出しで互換性のないキーの型が分かる場合、両方のアダプターが型エラーを報告します。アプリ側だけで宣言されたキーはリクエスト処理時に確認します。上流の `di` を保つには、InferDI のスコープに `requestScope` などの別のキーを指定します。
+
 ## 6.0 へのマイグレーション
 
 この要約は安定版 `5.0.7` からのアップグレードを前提としています。
@@ -12,6 +32,7 @@ InferDI は破壊的変更をメジャーバージョンごとに記録してい
 - 安定版 v5 には deps-aware な `registerFactory` overload がありませんでした。V6 は `registerFactory(key, factory, deps, ...)` を追加します。引数の並べ替えが必要なのは、プレリリース形式の `registerFactory(key, deps, factory, ...)` を使用した場合だけです。同期ファクトリーのコンパニオンには `'singleton'` を含む明示的なライフタイムが必要です。
 - v5 の `{strict: false}` を `{fast: true}` に、`{strict: true}` をデフォルトまたは `{fast: false}` に置き換えます。boolean の極性は反転します。プレリリースの `mode` オプションは削除されました。
 - 名前付き `Module<TRequirements, TProvides>` は追加登録を含む実際のグラフを受け入れて保持し、要件を厳密に検査し、出力衝突を拒否します。`new Container(parent)` は非公開になり、子は `createScope()` で作成します。
+- コールバックを明示的に型付けする場合は、引数を `ModuleContainer<Requirements>` に変更するか、関数に `Module<Requirements, Provides>` を指定してください。
 - 登録は、既存の主キーまたは lazy キーと重複する可能性があるキー型を拒否します。broad / union キーを新しい候補へ絞り込むか、意図した置き換えには `.override()` を使用してください。
 - V6 は `declareScopeInputs<Inputs>()` と `createScope(inputs)` による type-only のスコープ入力を追加します。既存の引数なしスコープは v5 の動作を維持します。
 - V6 は宣言的 async 依存関係向けに `registerAsyncFactory`、`AsyncSpec`、`getAsync()` を追加します。Promise-valued な `registerFactory` は同期グラフサービスのままで、引き続き `get()` で解決します。
@@ -205,7 +226,8 @@ v2 では、すべての登録メソッドに文字列またはシンボルの�
 - [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)
 - [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)
 - [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express)
-- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)
+- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) (Elysia `^1.4.20`)
+- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `2.0.0-rc.7`)
 - [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)
 
 アダプターをアップグレードする際は、アダプターパッケージと [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) を一致するメジャーバージョンに保ってください。
@@ -215,7 +237,7 @@ v2 では、すべての登録メソッドに文字列またはシンボルの�
 1. 通過するすべてのメジャーバージョンのマイグレーションノートを読みます。
 2. [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) とインストール済みのすべてのアダプターを一緒にアップグレードします。
 3. 依存グラフの形の変化を捕捉するため、型テストまたは `tsc --noEmit` を実行します。
-4. デフォルトの checked 契約でランタイムテストを実行します。
+4. 開発ランタイムでライフサイクルをテストし、同じ有効なグラフを本番ランタイムでも確認します。
 5. `skipInferdiDispose`、`autoDispose: false`、またはカスタムの `disposeScope` を使っている場合は、リクエストスコープの所有権を見直します。
 
 ## 安定した境界

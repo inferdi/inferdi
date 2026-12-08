@@ -2,6 +2,27 @@
 
 InferDI dokumentiert inkompatible Änderungen nach Hauptversion. Maßgeblich bleibt [`packages/inferdi/MIGRATION.md`](https://github.com/inferdi/inferdi/blob/main/packages/inferdi/MIGRATION.md); diese Seite fasst den aktuellen Upgrade-Pfad zusammen.
 
+## Migration auf 7.0
+
+Entferne Konstruktorargumente und Importe von `ContainerOptions`. Importiere den Container für Tests mit `.override()` aus `@inferdi/inferdi/testing`. Beide Laufzeiten behalten die Elternkette bei und erlauben neue freie Schlüssel bei bereits geöffneten Kind-Scopes.
+
+Ein Beispiel und die Schritte zur Build-Prüfung findest du unter [Entwicklung und Produktion](../guide/runtime-selection).
+
+Bei npm wählt `@inferdi/inferdi` die Entwicklungslaufzeit, wenn der Loader die Bedingung `development` aktiviert. Andernfalls gilt die Produktionslaufzeit. Die Typdeklarationen des Haupteinstiegs stellen in beiden Fällen die Anwendungs-API bereit. Der JSR-Haupteinstieg verwendet die Produktionslaufzeit.
+
+Aktualisiere alle installierten `@inferdi/*`-Pakete gemeinsam von 6.1.1 auf 7.0.0.
+
+- Der Checked- und der Fast-Modus weisen sichtbare Duplikate einschließlich Lazy-Schlüsseln und bereitgestellten Scope-Eingaben zurück. Verwende für eine zulässige Ersetzung vor der Auflösung `.override()`. Erzeuge für Hot Reload einen neuen Graphen. Vergib unterschiedliche Schlüssel für unabhängige Registrierungen von Eltern- und Kind-Scope.
+- `.override()` prüft den Ersatzwert gegen den Servicetyp jedes möglichen Schlüssels. Grenze den Schlüssel ein, bevor du einen servicespezifischen Ersatzwert auswählst. Wenn eine Hilfsfunktion eine Union aus Schlüssel-Wert-Tupeln weitergibt, grenze das Tupel anhand des ersten Elements ein. [Tests und Overrides](../core/testing)
+- Setze Test-Overrides und übergib Scope-Eingaben am vollständig typisierten Graphen außerhalb von `.use()`-Callbacks. Verwende endliche Literal- oder Unique-Symbol-Schlüssel für Eingaben. Registrieren Zweige für denselben Schlüssel unterschiedliche Servicetypen, setze den Override im konkreten Zweig.
+- Eine Registrierung mit einem Union-Typ, einem breiten Schlüsseltyp oder einem Muster reserviert alle Kandidaten. Verwende für die Wahl einer Implementierung einen festen Schlüssel. Grenze bei einer endlichen Namensauswahl den Schlüssel vor der Registrierung ein und gib aus dem gewählten Zweig eine Lesefunktion zurück. Beliebige Namen gehören in eine anwendungseigene Registry. Der dritte Typparameter von `Module` erfasst mögliche Ausgaben. [API](./api)
+- `.has()` liefert einen booleschen Wert. Vergleiche dynamische Schlüssel vor `.get()` oder `.getAsync()` mit den deklarierten Schlüsseln. Alle Zweige von `.use()` müssen dieselben neuen Schlüssel hinzufügen.
+- `new Container()` beginnt mit einem leeren Graphen. Baue ihn mit Registrierungsmethoden auf. `Container<Graph>` beschreibt einen bereits aufgebauten Container. Jede vorhandene positionale Abhängigkeit muss ein String- oder Symbolschlüssel sein. Ohne `exactOptionalPropertyTypes` drückst du ausgelassene Abhängigkeiten mit einer Union von Tupellängen aus, etwa `readonly [] | readonly ["db"]`.
+- Ersetze `.use<OutputMap>(fn)` durch `.use(fn)` oder `.use<typeof fn>(fn)`. Die explizite Form `.use<Requirements, Provides, PossibleKeys>(fn)` bleibt verfügbar. Registriere über die Ansicht `ModuleContainer` und gib dieselbe Ansicht synchron zurück. Die Entwicklungslaufzeit meldet bei einem anderen Rückgabeobjekt `MODULE_RESULT`. Bereits vorgenommene Registrierungen bleiben bestehen. Der Callback kann nur Eigenschaften von `ModuleContainer` verlangen. [Module](../core/modules)
+- `Spec` bezeichnet jetzt einen synchronen Grapheintrag. Verwende `Spec` oder ergänze bei einem selbst deklarierten synchronen Eintrag `readonly async: false`. Für deklarativ asynchrone Einträge bleibt `AsyncSpec` zuständig. Gemischte Schlüssel löst du mit `getAsync()` auf.
+- Ersetze `AppDI.createScope()` durch `inferdiReactScope(AppDI, {createScope: (parent) => parent.createScope()})` aus `@inferdi/react/scopes`. Wenn bisher `setupScope` asynchron initialisiert hat, verlagere diese Arbeit in deklarativ registrierte Services mit Suspense. Muss der Scope vor dem Zugriff vollständig vorbereitet sein, erstelle und verwalte ihn im Anwendungscode und übergib ihn anschließend an `Provider`. Ersetze `disposeScope` durch die Freigabeprotokolle des Containers oder übernimm die Freigabe im Anwendungscode. Der optionale Callback `onDisposeError` muss synchron `undefined` zurückgeben.
+- Die Setup-Hooks von Hono und Koa lesen den bereitgestellten Scope. Beide Adapter lehnen inkompatible Schlüsseltypen ab, wenn sie beim Adapteraufruf bekannt sind. Ein nur in der Anwendung deklarierter Schlüssel wird bei der Anfrage geprüft. Ein eigener Schlüssel wie `requestScope` erhält das vorgelagerte `di`.
+
 ## Migration auf 6.0
 
 Diese Zusammenfassung geht von der stabilen Version `5.0.7` aus. Aktualisiere alle installierten `@inferdi/*`-Pakete auf `6.0.0`; die Adapter benötigen `@inferdi/inferdi@^6.0.0`.
@@ -10,6 +31,7 @@ Diese Zusammenfassung geht von der stabilen Version `5.0.7` aus. Aktualisiere al
 - Das stabile v5 hatte keine `registerFactory`-Überladung mit `deps`. V6 ergänzt `registerFactory(key, factory, deps, ...)`. Nur Nutzer der v6-Vorabversion mit `registerFactory(key, deps, factory, ...)` müssen Argumente umordnen. Ein synchroner Factory-Begleiter verlangt eine explizite Lebensdauer, auch `'singleton'`.
 - Ersetze v5 `{strict: false}` durch `{fast: true}` und `{strict: true}` durch den Standard oder `{fast: false}`. Die Boolesche Bedeutung ist umgekehrt. Die Voraboption `mode` wurde entfernt.
 - Benannte `Module<TRequirements, TProvides>` akzeptieren und erhalten zusätzliche Registrierungen, prüfen Anforderungen exakt und verbieten Ausgabekollisionen. `new Container(parent)` ist nicht mehr öffentlich; nutze `createScope()`.
+- Verwende für explizit typisierte Callbacks `ModuleContainer<Requirements>` als Parametertyp oder typisiere die Funktion mit `Module<Requirements, Provides>`.
 - Registrierung verbietet jeden Schlüsseltyp, der einen vorhandenen Haupt- oder Lazy-Schlüssel überlappen könnte. Grenze breite oder Union-Schlüssel auf einen neuen Wert ein; für gezielten Ersatz nutze `.override()`.
 - V6 ergänzt rein typseitige Scope-Eingaben mit `declareScopeInputs<Inputs>()` und `createScope(inputs)`. Scopes ohne Argumente behalten ihr v5-Verhalten.
 - V6 ergänzt `registerAsyncFactory`, `AsyncSpec` und `getAsync()` für deklarative asynchrone Abhängigkeiten. Promise-Werte von `registerFactory` bleiben synchrone Grapheneinträge mit `get()`.
@@ -187,7 +209,8 @@ Alle veröffentlichten InferDI-Pakete tragen dieselbe Version:
 - [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)
 - [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)
 - [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express)
-- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)
+- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) (Elysia `^1.4.20`)
+- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `2.0.0-rc.7`)
 - [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)
 
 Halte beim Upgrade Adapter und [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) auf derselben Hauptversion.
@@ -197,7 +220,7 @@ Halte beim Upgrade Adapter und [`@inferdi/inferdi`](https://github.com/inferdi/i
 1. Lies die Hinweise zu jeder übersprungenen Hauptversion.
 2. Aktualisiere [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) und alle installierten Adapter gemeinsam.
 3. Führe Typtests oder `tsc --noEmit` aus, um Graphenänderungen zu erkennen.
-4. Führe Laufzeittests im geprüften Standardmodus aus.
+4. Teste den Lebenszyklus mit der Entwicklungslaufzeit und prüfe denselben gültigen Graphen anschließend in Produktion.
 5. Prüfe die Scope-Verantwortung bei `skipInferdiDispose`, `autoDispose: false` oder eigenem `disposeScope`.
 
 ## Stabile Grenzen

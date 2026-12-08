@@ -1,11 +1,13 @@
 # Elysia-Adapter
 
-[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) ist ein Plugin für Elysia v1. Im Scope-Modus erstellt es einen Request-Scope, stellt ihn im Elysia-Kontext bereit, hält ihn für Fehlerhandler verfügbar und gibt ihn über `onAfterResponse` frei.
+[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) ist ein Plugin für Elysia `^1.4.20`. Im Scope-Modus erstellt es einen Request-Scope, stellt ihn im Elysia-Kontext bereit, hält ihn für Fehlerhandler verfügbar und gibt ihn über `onAfterResponse` frei.
+
+Für Elysia `2.0.0-rc.7` gibt es den [Elysia-2-Adapter (`@inferdi/elysia2`)](./elysia2).
 
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/elysia elysia
+pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ```
 
 ```ts
@@ -19,7 +21,7 @@ import { inferdiElysia } from '@inferdi/elysia'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
 }
 
 class Users {
@@ -31,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 
@@ -84,6 +87,8 @@ Registriere Routen in der typisierten Elysia-Kette nach `.use(inferdiElysia(...)
 | `autoDispose` | `true` | `false` oder ein Prädikat mit Ergebnis `false` überträgt die Verantwortung an die Anwendung. |
 | `onDisposeError` | `console.error` | Empfänger für Freigabefehler. |
 
+`InferdiElysiaOptions<typeof root>` verwendet standardmäßig `di`. Gib für einen eigenen Literalschlüssel mit verfeinertem Scope beide Typen in den Optionen an und übergib diese an `inferdiElysia`.
+
 ## Nur den Root verwenden
 
 ```ts
@@ -99,7 +104,7 @@ Der Root-Modus stellt den Root-Container bereit und installiert keine Request-Sc
 
 ## Hinweise zum Lebenszyklus
 
-Die Freigabe ist an `onAfterResponse` gebunden. Erreicht Elysia diesen Hook nie, kann der Adapter die Ressourcen des Request-Scopes nicht freigeben. Die Verwaltungsdaten je Anfrage werden zwar nur schwach referenziert; die Ressourcenfreigabe benötigt aber die Ausführung des Hooks.
+Die Freigabe ist an `onAfterResponse` gebunden. Erreicht Elysia diesen Hook nie, kann der Adapter die Ressourcen des Request-Scopes nicht freigeben. Die Verwaltungsdaten je Anfrage werden zwar nur schwach referenziert; die Ressourcenfreigabe benötigt aber die Ausführung des Hooks. Bei einem Routen- oder Validierungsfehler erfasst `onError` den Fehler, und `onAfterResponse` gibt den Scope frei. Der Fehler hat Vorrang vor `skipInferdiDispose`. Die Einstellung `autoDispose` gilt weiterhin.
 
 Nutze `setupScope` für Werte, die vor der Validierung benötigt werden. `setupValidatedScope` ist für Werte aus validiertem Body, Query, Params, Headers oder Cookies vorgesehen.
 
@@ -132,5 +137,6 @@ app.get('/events', (context) => {
 })
 ```
 
-`skipInferdiDispose` unterdrückt nur die erfolgreiche Freigabe. Fehlerpfade geben weiterhin frei.
+Schlägt einer der beiden Setup-Hooks fehl, gibt der Adapter den unfertigen Scope vor der Fehlerbehandlung der Anwendung frei. Das gilt auch bei manueller Freigabe. Im validierten Setup sieht jedes Plugin seinen eigenen Scope, auch bei gleichen Schlüsseln. Literale Schlüssel garantieren den Scope, dynamische Schlüssel machen ihn optional. Vermeide reservierte Elysia-Kontextfelder sowie `phase`, `error`, `__proto__`, `constructor` und `prototype`. Registriere das Plugin vor einem `onError`, das eine Antwort zurückgibt, damit der Adapter Routenfehler erkennen und den Skip übergehen kann.
 
+Für die native Routeninferenz von Elysia ist TypeScript 5.4 oder neuer erforderlich.

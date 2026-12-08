@@ -1,6 +1,6 @@
 ---
 layout: home
-description: "実行時依存とデコレーターを使わず、依存グラフ、ライフタイム、スコープ境界をコンパイル時に検証する DI コンテナーです。"
+description: "TypeScript が依存関係を検証し、開発ランタイムが実行時の契約違反を診断します。本番では同じグラフを小さなランタイムで実行します。"
 ---
 
 <script setup>
@@ -9,7 +9,7 @@ import HomeShowcase from '../../.vitepress/theme/HomeShowcase.vue'
 
 <HomeShowcase locale="ja" />
 
-## TypeScript がグラフ全体を把握
+## TypeScript が依存グラフを検証 {#typescript-がグラフ全体を把握}
 
 登録するたびに新しいコンテナー型が返され、キー、値、ライフタイム、非同期エッジ、スコープ要件が記録されます。
 
@@ -54,7 +54,8 @@ const users = container.get('users')
   <a href="/ja/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>Workers、Bun、Node 向けの型付きコンテキスト変数。</span></a>
   <a href="/ja/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>ミドルウェアのライフサイクルに沿うリクエストスコープ。</span></a>
   <a href="/ja/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>ミドルウェアとルート向けの型付きリクエストスコープ。</span></a>
-  <a href="/ja/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>ルート型をリクエストサービスまで運びます。</span></a>
+  <a href="/ja/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Elysia ^1.4.20 のリクエストスコープと検証後のセットアップ。</span></a>
+  <a href="/ja/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Elysia 2.0.0-rc.7 で、検証後にリクエストスコープを作成します。</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

@@ -19,7 +19,7 @@ The return type becomes the registered service type.
 
 ## Container-aware Factories
 
-The basic callback receives a lifetime-filtered container. A singleton factory can resolve only singleton-safe dependencies; scoped and transient keys are rejected by TypeScript.
+The basic callback receives a lifetime-filtered, read-only resolver. A singleton factory can resolve only singleton-safe dependencies; scoped and transient keys are rejected by TypeScript.
 
 ```ts
 const root = new Container()

@@ -6,7 +6,7 @@
 
 | Пример | Что показывает |
 | --- | --- |
-| [`react.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react.tsx) | скоуп отдельной части приложения в React под управлением `@inferdi/react` |
+| [`react.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react.tsx) | скоуп отдельной части приложения в React под управлением `@inferdi/react/scopes` |
 | [`react-native.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react-native.tsx) | скоуп экрана в React Native |
 | [`vue.ts`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/vue.ts) | граница скоупа через provide/inject во Vue 3 |
 | [`svelte.ts`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/svelte.ts) | граница скоупа через контекст в Svelte |

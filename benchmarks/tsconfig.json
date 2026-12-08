@@ -13,8 +13,10 @@
     "resolveJsonModule": true,
     "types": ["node", "reflect-metadata"],
     "baseUrl": ".",
+    "allowImportingTsExtensions": true,
     "paths": {
-      "@inferdi/inferdi": ["../packages/inferdi/src/index.ts"]
+      "@inferdi/inferdi/production": ["../packages/inferdi/src/production.ts"],
+      "@inferdi/inferdi/development": ["../packages/inferdi/src/development.ts"]
     },
     "noEmit": true
   },

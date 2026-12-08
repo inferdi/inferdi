@@ -78,11 +78,15 @@ new Container()
 
 Utilise `.override()` lorsqu’un test remplace volontairement un service. Conserve le conteneur renvoyé après chaque enregistrement ; une ancienne référence ne connaît pas les ajouts suivants. La page [Pratiques à éviter](./bad-practices#stale-builder-references) montre ce qui peut se passer.
 
-Le contrôle d’unicité examine toutes les valeurs possibles du type d’une clé. Après `'dsn'`, le type `'dsn' | 'replica'` est refusé, car il pourrait écraser `'dsn'` à l’exécution. Les clés larges `string` et `symbol` restent acceptées si elles ne peuvent pas recouper le graphe connu, mais rendent ce graphe moins précis.
+Le contrôle des collisions tient compte des clés connues et des clés qu’un appel antérieur a pu enregistrer. Après un enregistrement avec `'dsn' | 'replica'`, les deux noms sont réservés. La résolution typée et les dépendances utilisent uniquement les clés connues. Cette règle vaut aussi pour `string`, `symbol` et les motifs de littéraux de gabarit.
+
+TypeScript peut considérer que deux motifs de littéraux de gabarit se recoupent même si leurs préfixes diffèrent. Une clé de type `` `plugin:${string}` `` peut donc bloquer une inscription ultérieure de type `` `other:${string}` ``.
+
+Le runtime de développement rejette les collisions avec des enregistrements existants ou des entrées de scope déjà fournies, y compris celles provoquées par un enregistrement tardif chez un ancêtre. Le runtime de production suppose que le graphe est valide.
 
 ## Clés dynamiques {#dynamic-keys}
 
-`.get()` vérifie directement les clés littérales. Affine une clé obtenue à l’exécution avec `.has()` :
+Avant de résoudre une clé obtenue à l’exécution, compare-la aux clés déclarées dans le graphe.
 
 ```ts twoslash
 import { Container } from '@inferdi/inferdi'
@@ -93,12 +97,12 @@ const container = new Container()
 
 declare const key: string | symbol
 
-if (container.has(key)) {
+if (key === 'answer' || key === 'name') {
   await container.getAsync(key)
 }
 ```
 
-`.has()` prouve l’existence d’un enregistrement. Il ne garantit ni la présence des entrées de scope manquantes ni la compatibilité d’une clé asynchrone avec `.get()`.
+`.has()` renvoie un booléen indiquant si la clé est enregistrée à l’exécution. Un scope enfant avec contrôles peut voir un enregistrement ajouté plus tard au parent, même si son graphe statique ignore cette clé.
 
 ## Durée de vie dans les types
 
@@ -121,7 +125,7 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-Le contrat par défaut répète les contrôles de cycles et de durées de vie à l’exécution pour les assertions, clés dynamiques et conteneurs capturés que TypeScript ne peut pas analyser. `{ fast: true }` est un contrat distinct pour les graphes fixes, avec moins de contrôles à l’exécution.
+Le développement détecte les cycles synchrones et les violations de durée de vie dans un même arbre, y compris pour les services de courte durée en cache. Utilise `getAsync()` pour les services asynchrones déclaratifs.
 
 ## Disponibilité et état asynchrone
 

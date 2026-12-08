@@ -1,11 +1,13 @@
 # Elysia アダプター
 
-[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) は Elysia v1 のプラグインです。スコープドモードでは、1 つのリクエストスコープを作成し、それを Elysia コンテキスト上で公開し、ユーザーのエラーハンドラーが利用できるように保持し、`onAfterResponse` から破棄します。
+[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) は Elysia `^1.4.20` のプラグインです。スコープドモードでは、1 つのリクエストスコープを作成し、それを Elysia コンテキスト上で公開し、ユーザーのエラーハンドラーが利用できるように保持し、`onAfterResponse` から破棄します。
+
+Elysia `2.0.0-rc.7` では [Elysia 2 アダプター（`@inferdi/elysia2`）](./elysia2)を使用してください。
 
 ## インストール
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/elysia elysia
+pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ```
 
 ```ts
@@ -19,7 +21,7 @@ import { inferdiElysia } from '@inferdi/elysia'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
 }
 
 class Users {
@@ -31,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 
@@ -84,6 +87,8 @@ const app = new Elysia()
 | `autoDispose`         | `true`               | `false` または `false` を返す述語は所有権を移譲します。 |
 | `onDisposeError`      | `console.error`      | クリーンアップ失敗のシンク。                       |
 
+`InferdiElysiaOptions<typeof root>` のデフォルトは `di` です。独自のリテラルキーと絞り込んだスコープを使うときは、両方の型をオプションに指定し、`inferdiElysia` に渡します。
+
 ## ルート専用モード
 
 ```ts
@@ -99,7 +104,7 @@ const app = new Elysia()
 
 ## ライフサイクルに関する注意
 
-クリーンアップはライフサイクル上 `onAfterResponse` にバインドされています。Elysia がそのフックに到達しなかった場合、アダプターはリクエストスコープが保持するリソースを解放できません。リクエストごとの記録は弱参照で保持されますが、リソースの破棄にはライフサイクルフックの実行が必要です。
+クリーンアップはライフサイクル上 `onAfterResponse` にバインドされています。Elysia がそのフックに到達しなかった場合、アダプターはリクエストスコープが保持するリソースを解放できません。リクエストごとの記録は弱参照で保持されますが、リソースの破棄にはライフサイクルフックの実行が必要です。 ルートやバリデーションでエラーが発生すると、`onError` がそのエラーを記録し、`onAfterResponse` がスコープを破棄します。エラー時は `skipInferdiDispose` の指定を無視します。`autoDispose` の設定は引き続き適用されます。
 
 バリデーション前に必要な値には `setupScope` を使用してください。バリデーション済みのボディ、クエリ、パラメータ、ヘッダー、または Cookie から導出される値には `setupValidatedScope` を使用してください。
 
@@ -132,4 +137,6 @@ app.get('/events', (context) => {
 })
 ```
 
-`skipInferdiDispose` は成功したクリーンアップのみを抑制します。エラーパスでは、それでも破棄します。
+どちらのセットアップフックでも失敗した場合は、手動破棄の設定にかかわらず、アプリのエラー処理より先にスコープが破棄されます。検証後のセットアップでは、同じキーでも各プラグインが自身のスコープを参照します。リテラルキーではスコープが保証され、動的キーではオプショナルになります。Elysia の予約フィールドと `phase`、`error`、`__proto__`、`constructor`、`prototype` はキーに使わないでください。スキップを無効にするルートエラーを検出できるよう、レスポンスを返す `onError` より先にプラグインを登録してください。
+
+Elysia のネイティブなルート型推論には TypeScript 5.4 以降を使用してください。

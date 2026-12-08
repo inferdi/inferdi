@@ -12,8 +12,9 @@ Les adaptateurs gèrent le cycle de vie des scopes. Le cœur reste sans dépenda
 | [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4    | `c.var.di`     | non             |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)         | Koa v3     | `ctx.state.di` | non             |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5  | `req.di`       | non             |
-| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)   | Elysia v1  | `context.di`   | oui            |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19   | Contexte React  | `Provider` externe |
+| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | oui |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | oui |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2.8+   | Contexte React  | `Provider` externe |
 
 React utilise le cycle de vie des composants. Son `Provider` externe ne libère jamais son conteneur ; son `ScopeProvider` géré crée l’enfant après le commit et le libère toujours. Voir l’[adaptateur React](./react).
 
@@ -21,11 +22,10 @@ React utilise le cycle de vie des composants. Son `Provider` externe ne libère 
 
 En mode scoped, les requêtes HTTP suivent les mêmes étapes :
 
-1. **Créer :** ouvrir un scope depuis la racine au début de la requête (`createScope`, par défaut `root.createScope()`).
-2. **Exposer :** Hono, Koa, Express et Elysia exposent le scope avant le setup. Fastify expose `request.di` après sa réussite et seulement temporairement pendant la libération d’un setup échoué. Les hooks de libération y voient le scope ; les gestionnaires d’erreurs n’y reçoivent pas de scope partiellement construit.
-3. **Initialiser :** exécuter éventuellement `setupScope`, qui peut être asynchrone, avant les gestionnaires.
-4. **Traiter :** les routes et gestionnaires d’erreurs résolvent leurs services depuis le scope exposé.
-5. **Libérer :** appeler `disposeScope`, par défaut `scope.dispose()`, au point de fin sûr du framework, sauf transfert de responsabilité.
+1. **Crée** un scope à partir du conteneur racine (`createScope`, qui appelle `root.createScope()` par défaut). Elysia 2 le crée une fois les entrées validées.
+2. **Initialiser :** exécuter éventuellement `setupScope`, qui peut être asynchrone, avant les gestionnaires. Hono, Koa et Express renseignent le champ du contexte avant `setupScope`. Les deux adaptateurs Elysia exposent le scope après `setupScope`. Elysia 1 exécute ce hook avant la validation et Elysia 2 après. Fastify renseigne `request.di` une fois la configuration terminée et le rend temporairement accessible aux hooks de nettoyage si elle échoue.
+3. **Traite** la requête. Les routes utilisent le scope exposé. Les gestionnaires d’erreurs y ont accès lorsque le framework le leur fournit.
+4. **Libérer :** appeler `disposeScope`, par défaut `scope.dispose()`, au point de fin sûr du framework, sauf transfert de responsabilité.
 
 ### Options communes
 
@@ -42,16 +42,17 @@ En mode scoped, les requêtes HTTP suivent les mêmes étapes :
 ### Erreurs et responsabilité des ressources
 
 - **Un échec de setup expose seulement l’erreur d’origine.** Le scope partiellement construit est libéré. Un échec supplémentaire de libération va à `onDisposeError` ou au destinataire par défaut, sans être agrégé à l’erreur du setup.
-- **Une requête échouée libère toujours son scope.** `skipInferdiDispose` ne supprime la libération que sur succès. Express fait exception : son middleware à callbacks ne voit pas les erreurs de route traitées en aval ; le scope ignoré reste sous la responsabilité de l’application.
-- **`autoDispose: false` et `skipInferdiDispose` transfèrent la responsabilité.** Ton code doit libérer le scope à la bonne limite du framework. Les chemins d’erreur respectent également `autoDispose: false`.
+- **Une erreur de route observée annule l’omission.** `autoDispose` reste applicable. Express ne voit pas les erreurs de route déjà traitées. Dans les deux versions d’Elysia, un `onError` antérieur qui renvoie une réponse peut également empêcher l’adaptateur d’observer l’erreur. Dans ces cas, l’omission reste effective.
+- **L’application peut prendre la responsabilité du scope après le transfert.** Avec `autoDispose: false`, un prédicat qui renvoie `false` ou un `skipInferdiDispose` effectif, l’application libère le scope à la fin de son propre traitement. L’adaptateur Elysia 2 libère un scope déjà créé s’il observe une annulation avant le transfert, même en mode manuel.
 - **Les erreurs de libération après production de la réponse sont signalées puis absorbées.** Une erreur tardive ne peut pas altérer une réponse déjà envoyée.
 
 ## Différences à connaître
 
 | Adaptateur | Différence |
 |---|---|
-| Fastify | Libération dans `onResponse`, ou `onRequestAbort` en cas d’abandon ; libération facultative de la racine via `disposeRootOnClose`. |
+| Fastify | Libération dans `onResponse`, ou `reply.raw` `close` en cas d’abandon ; libération facultative de la racine via `disposeRootOnClose`. |
 | Hono | Libération après `await next()` ; les utilitaires de streaming peuvent revenir plus tôt, d’où le besoin fréquent de `skipInferdiDispose`. |
 | Koa | Attend `finish` ou `close` de la réponse Node ; les corps de flux ordinaires n’ont pas besoin de désactivation. |
 | Express | Ne détecte pas les erreurs de route traitées en aval ; une requête échouée ignorée reste sous la responsabilité de l’application. |
-| Elysia | Dépend de `onAfterResponse` ; sans ce hook, l’adaptateur ne peut pas libérer les ressources du scope. |
+| Elysia 1 | Dépend de `onAfterResponse` ; sans ce hook, l’adaptateur ne peut pas libérer les ressources du scope. |
+| Elysia 2 | Utilise `defer` après le transfert. Certains flux encapsulés peuvent continuer après le nettoyage. Une déconnexion peut libérer le scope avant la reprise d’un générateur suspendu. Voir [flux et libération manuelle](./elysia2#streaming). |

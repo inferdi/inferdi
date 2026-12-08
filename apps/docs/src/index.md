@@ -1,6 +1,6 @@
 ---
 layout: home
-description: "A zero-dependency, decorator-free DI container with compiler-checked graphs, explicit lifetimes, and predictable disposal."
+description: "TypeScript checks the wiring, development diagnoses DI violations, and production runs the same graph with a smaller runtime."
 ---
 
 <script setup>
@@ -9,7 +9,7 @@ import HomeShowcase from '../.vitepress/theme/HomeShowcase.vue'
 
 <HomeShowcase locale="en" />
 
-## TypeScript sees the whole graph
+## TypeScript checks the dependency graph {#typescript-sees-the-whole-graph}
 
 Each registration returns a new container type that records its key, value, lifetime, async edge, and scope requirements.
 
@@ -54,7 +54,8 @@ const users = container.get('users')
   <a href="/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>Typed context variables for Workers, Bun, and Node.</span></a>
   <a href="/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>Request scopes that follow the middleware lifecycle.</span></a>
   <a href="/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>Typed request scopes for middleware and routes.</span></a>
-  <a href="/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Route-aware types carried into request services.</span></a>
+  <a href="/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Request scopes for Elysia ^1.4.20, with validated setup.</span></a>
+  <a href="/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Request scopes after validation, with Elysia 2.0.0-rc.7.</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

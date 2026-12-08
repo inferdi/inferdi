@@ -1,6 +1,6 @@
 ---
 layout: home
-description: "零运行时依赖、无需装饰器的 DI 容器，在编译期检查依赖图、生命周期和作用域边界。"
+description: "TypeScript 检查依赖连接，开发运行时诊断执行中的违规操作，生产运行时用更小的实现执行同一份依赖图。"
 ---
 
 <script setup>
@@ -9,7 +9,7 @@ import HomeShowcase from '../../.vitepress/theme/HomeShowcase.vue'
 
 <HomeShowcase locale="zh" />
 
-## TypeScript 能看到完整的依赖图
+## TypeScript 检查依赖图 {#typescript-能看到完整的依赖图}
 
 每次注册都会返回一个新的容器类型，其中记录了键、值、生命周期、异步边和作用域要求。
 
@@ -54,7 +54,8 @@ const users = container.get('users')
   <a href="/zh/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>适用于 Workers、Bun 和 Node 的类型化上下文变量。</span></a>
   <a href="/zh/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>请求作用域跟随中间件生命周期。</span></a>
   <a href="/zh/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>用于中间件和路由的类型化请求作用域。</span></a>
-  <a href="/zh/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>将路由类型传递到请求服务。</span></a>
+  <a href="/zh/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>为 Elysia ^1.4.20 提供请求作用域和验证后的初始化。</span></a>
+  <a href="/zh/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>在 Elysia 2.0.0-rc.7 中，验证后创建请求作用域。</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

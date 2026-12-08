@@ -63,11 +63,8 @@ Los consumidores con scope y transitorios pueden usar acompañantes perezosos pa
 
 ## Scope capturado y liberación de recursos
 
-El wrapper captura el contenedor que lo resolvió. Un wrapper obtenido del primer
-scope hijo sigue usando ese scope después de crear otro. Tras liberar el scope
-capturado, `AsyncLazy.get()` devuelve una Promise rechazada. El propietario libera
-los destinos singleton/scoped resueltos y espera una inicialización ya iniciada.
+El wrapper diferido usa el scope que lo resolvió, incluso después de abrir otro. Llámalo mientras ese scope y sus ancestros estén abiertos. Desarrollo diagnostica el uso de una rama cerrada. Con `AsyncLazy.get()`, el diagnóstico es una Promise rechazada.
 
 ## Dependencias circulares
 
-InferDI detecta los ciclos síncronos, incluidas las dependencias async declarativas durante el preflight. Un ciclo dinámico mediante `AsyncLazy.get()` tras un límite Promise queda fuera del detector síncrono. Si una inicialización vuelve a obtener su propia Promise pendiente, ambas partes esperan sin terminar. Divide la inicialización compartida o elimina el ciclo. Consulta [Dependencias asíncronas](./async-dependencies).
+Desarrollo detecta ciclos síncronos durante la resolución previa. Una dependencia diferida retrasa la lectura, pero aún puede haber un ciclo si un servicio termina esperando su propia inicialización. Desarrollo puede informar de ciclos de espera de Promises observables. Una espera indirecta puede quedar pendiente. Consulta [Errores](../reference/errors).

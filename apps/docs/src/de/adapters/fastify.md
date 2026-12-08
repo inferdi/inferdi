@@ -5,7 +5,7 @@
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/fastify fastify
+pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ```
 
 ```ts
@@ -33,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 const app = Fastify()
@@ -58,7 +59,7 @@ declare module 'fastify' {
 
 await app.register(inferdiFastify, {
   container: root,
-  createScope: (_root, request) => openRequestScope(request),
+  createScope: (_root: RootContainer, request: FastifyRequest) => openRequestScope(request),
   disposeRootOnClose: true
 })
 
@@ -106,7 +107,7 @@ Dieser Modus installiert weder Request-Dekorationen noch Request-Lebenszyklushoo
 - Bei Setup-Fehlern wird der teilweise aufgebaute Scope freigegeben und nur der ursprüngliche Setup-Fehler weitergereicht.
 - Freigabehooks können während ihrer Ausführung auf `request.di` zugreifen.
 - Fehlgeschlagene Requests ignorieren `skipInferdiDispose`; die Freigabe erfolgt weiterhin gemäß `autoDispose`.
-- Bei Client-Abbruch erfolgt die Freigabe eines bereits veröffentlichten Scopes in `onRequestAbort`.
+- Bricht der Client vor Abschluss der Antwort ab, löst das Ereignis `close` der nativen Antwort die Freigabe aus. Läuft das Setup noch, gibt der Adapter den Scope danach frei, ohne ihn an die Route zu übergeben.
 - Root-Freigabefehler werden nur bei aktiviertem `disposeRootOnClose` durch `fastify.close()` weitergegeben.
 
 Mit `autoDispose: false` oder einem Prädikat, das `false` liefert, bleibt `request.di` nach Antwort oder Abbruch verfügbar. Die Anwendung kann den behaltenen Scope später selbst freigeben.

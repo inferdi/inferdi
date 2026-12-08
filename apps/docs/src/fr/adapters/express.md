@@ -5,12 +5,13 @@
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/express express
-pnpm add -D @types/express
+pnpm add @inferdi/inferdi @inferdi/express express@^5
+pnpm add -D @types/express@^5
 ```
 
 ```ts
 import express from 'express'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
 import { inferdiExpress } from '@inferdi/express'
 ```
@@ -20,8 +21,8 @@ import { inferdiExpress } from '@inferdi/express'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
-  ip?: string
+  userId?: string | undefined
+  ip?: string | undefined
 }
 
 class Users {
@@ -52,7 +53,7 @@ const app = express()
 app.use(inferdiExpress({
   container: root,
   createScope: (_root, req) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: req.get('x-user-id') || undefined,
     ip: req.ip
   })
@@ -111,3 +112,4 @@ Contrairement aux autres adaptateurs, Express ne peut pas forcer de façon fiabl
 
 Un appel à `skipInferdiDispose(req)` s’applique à toutes les instances du middleware InferDI sur cette requête. L’application doit conserver et libérer chaque scope ; `req.di` expose celui assigné par le dernier middleware.
 
+En cas d’échec de la préparation, Express restaure la valeur précédente de `req.di`. Les signaux de routage sont transformés en `Error` et la valeur initiale est conservée dans `cause`. Les hooks de libération qui partagent `req.di` s’exécutent en série. Chacun voit son propre scope jusqu’à sa fin.

@@ -1,26 +1,29 @@
 import ts from 'typescript'
 import {describe, expect, it} from 'vitest'
 
-describe('scope-input diagnostics', () => {
+describe('type-level scope-input diagnostics', () => {
   it('includes stable named diagnostic properties', () => {
     const fixture = `${process.cwd()}/__tests__/scope-input-diagnostics.fixture.ts`
     const source = `
-      import {Container} from '../src/Container'
+      import {Container} from '../src/index'
 
       const root = new Container()
         .declareScopeInputs<{request: {id: string}}>()
 
       new Container().declareScopeInputs<{request?: {id: string}}>()
+      new Container().declareScopeInputs<{[key: \`req-\${string}\`]: number}>()
       root.declareScopeInputs<{request: {id: string}}>()
       root.createScope({unknown: true})
     `
     const options = {
       target: ts.ScriptTarget.ES2022,
       lib: ['lib.es2022.d.ts', 'lib.esnext.disposable.d.ts'],
+      types: [],
       module: ts.ModuleKind.ESNext,
       moduleResolution: ts.ModuleResolutionKind.Bundler,
       strict: true,
       noEmit: true,
+      allowImportingTsExtensions: true,
       noErrorTruncation: true,
       skipLibCheck: true
     } satisfies ts.CompilerOptions
@@ -40,11 +43,11 @@ describe('scope-input diagnostics', () => {
       ts.flattenDiagnosticMessageText(diagnostic.messageText, '\n')
     )
 
-    expect(diagnostics).toHaveLength(3)
+    expect(diagnostics).toHaveLength(4)
     expect(diagnostics.every((diagnostic) => diagnostic.file?.fileName === fixture)).toBe(true)
-    expect(messages.some((message) =>
+    expect(messages.filter((message) =>
       message.includes('Invalid scope input declaration')
-    )).toBe(true)
+    )).toHaveLength(2)
     expect(messages.some((message) =>
       message.includes('Scope input key already exists')
     )).toBe(true)

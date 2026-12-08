@@ -1,11 +1,13 @@
 # Адаптер Elysia
 
-[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) интегрирует InferDI с Elysia v1. В режиме с отдельным скоупом на запрос плагин создаёт скоуп, добавляет его в контекст Elysia и освобождает в `onAfterResponse`. Пользовательские обработчики ошибок также могут обращаться к этому скоупу.
+[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) интегрирует InferDI с Elysia `^1.4.20`. В режиме с отдельным скоупом на запрос плагин создаёт скоуп, добавляет его в контекст Elysia и освобождает в `onAfterResponse`. Пользовательские обработчики ошибок также могут обращаться к этому скоупу.
+
+Для Elysia `2.0.0-rc.7` используйте [адаптер Elysia 2 (`@inferdi/elysia2`)](./elysia2).
 
 ## Установка
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/elysia elysia
+pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ```
 
 ```ts
@@ -19,7 +21,7 @@ import { inferdiElysia } from '@inferdi/elysia'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
 }
 
 class Users {
@@ -31,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 
@@ -84,6 +87,8 @@ const app = new Elysia()
 | `autoDispose` | `true` | `false` или предикат, вернувший `false`, передаёт владение приложению. |
 | `onDisposeError` | `console.error` | Обработчик ошибок очистки. |
 
+`InferdiElysiaOptions<typeof root>` по умолчанию использует ключ `di`. Для другого литерального ключа и уточнённого скоупа укажите оба типа в options и передайте объект в `inferdiElysia`.
+
 ## Режим без скоупа запроса {#режим-без-scope-запроса}
 
 ```ts
@@ -99,7 +104,7 @@ const app = new Elysia()
 
 ## Заметки о жизненном цикле
 
-Очистка привязана к `onAfterResponse`. Если Elysia не вызывает этот хук, адаптер не может освободить ресурсы скоупа запроса. Служебное состояние запроса хранится через слабые ссылки, но они не заменяют освобождение ресурсов: для него всё равно нужен хук жизненного цикла.
+Очистка привязана к `onAfterResponse`. Если Elysia не вызывает этот хук, адаптер не может освободить ресурсы скоупа запроса. Служебное состояние запроса хранится через слабые ссылки, но они не заменяют освобождение ресурсов: для него всё равно нужен хук жизненного цикла. При ошибке маршрута или валидации `onError` запоминает ошибку, а очистка запускается в `onAfterResponse`. Ошибка отменяет действие `skipInferdiDispose`, при этом настройка `autoDispose` продолжает действовать.
 
 Используйте `setupScope` для настройки до валидации. В `setupValidatedScope` доступны уже проверенные тело запроса, параметры запроса и маршрута, заголовки и cookies.
 
@@ -132,4 +137,6 @@ app.get('/events', (context) => {
 })
 ```
 
-`skipInferdiDispose` пропускает очистку только при успешном ответе. При ошибке скоуп всё равно освобождается, если это допускает `autoDispose`.
+Ошибка в любом из двух setup-хуков освобождает незавершённый скоуп до обработки ошибки приложением, даже при ручном освобождении. В `setupValidatedScope` каждый плагин видит собственный скоуп, в том числе при совпадении ключей. Литеральный ключ гарантирует наличие слота, динамический делает его опциональным. Выбирайте ключ вне полей контекста Elysia и зарезервированных ключей `phase`, `error`, `__proto__`, `constructor` и `prototype`. Регистрируйте плагин до `onError`, который может вернуть ответ, чтобы адаптер увидел ошибки маршрута, отменяющие skip.
+
+Для нативного вывода типов маршрутов Elysia используйте TypeScript 5.4 или новее.

@@ -3,6 +3,7 @@ import { fileURLToPath } from 'node:url'
 import path from 'node:path'
 
 const sourceRoot = fileURLToPath(new URL('../src/', import.meta.url))
+const manifestoPath = new URL('../../../MANIFESTO.md', import.meta.url)
 const configPath = fileURLToPath(new URL('../.vitepress/config.mts', import.meta.url))
 const locales = ['ru', 'zh', 'ja', 'es', 'de', 'fr']
 const retiredAsyncSlug = ['async', 'dependency', 'graph'].join('-')
@@ -67,8 +68,6 @@ for (const locale of locales) {
   for (const file of extra) errors.push(`${locale}: extra route ${file}`)
 
   for (const file of englishRoutes) {
-    if (file === 'reference/manifesto.md') continue
-
     const localizedFile = `${locale}/${file}`
     if (!markdownRoutes.has(localizedFile)) continue
 
@@ -76,16 +75,19 @@ for (const locale of locales) {
       readFile(path.join(sourceRoot, file), 'utf8'),
       readFile(path.join(sourceRoot, localizedFile), 'utf8')
     ])
-    const englishHeadings = headingShape(english)
+    const englishBody = file === 'reference/manifesto.md'
+      ? english.replace('<!--@include: ../../../../MANIFESTO.md-->', await readFile(manifestoPath, 'utf8'))
+      : english
+    const englishHeadings = headingShape(englishBody)
     const localizedHeadings = headingShape(localized)
 
     if (englishHeadings.join(',') !== localizedHeadings.join(',')) {
       errors.push(`${localizedFile}: H2/H3 structure differs from English`)
     }
-    if (fencedBlocks(english).length !== fencedBlocks(localized).length) {
+    if (fencedBlocks(englishBody).length !== fencedBlocks(localized).length) {
       errors.push(`${localizedFile}: fenced code block count differs from English`)
     }
-    if (includeCount(english) !== includeCount(localized)) {
+    if (includeCount(englishBody) !== includeCount(localized)) {
       errors.push(`${localizedFile}: include count differs from English`)
     }
   }

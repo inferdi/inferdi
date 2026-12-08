@@ -7,7 +7,6 @@
 ```ts
 import {
   Container,
-  type ContainerOptions,
   type DependenciesMap,
   type Lazy,
   type AsyncLazy,
@@ -19,13 +18,15 @@ import {
   type ScopeInputMap,
   type Spec,
   type SpecMap,
-  type WithRequirements
+  type WithRequirements,
+  type WithScope,
+  type ModuleContainer
 } from '@inferdi/inferdi'
 ```
 
 ```ts
 class Container<T extends DependenciesMap = Record<never, never>> {
-  constructor(options?: ContainerOptions)
+  constructor()
 
   declareScopeInputs<Inputs>()
   registerClass(key, Ctor, deps, lifetime?, lazyKey?)
@@ -35,13 +36,12 @@ class Container<T extends DependenciesMap = Record<never, never>> {
   registerFactory(key, factory, deps, lifetime, lazyKey)
   registerAsyncFactory(key, factory, deps, lifetime?, lazyKey?)
   registerValue(key, value)
-  override(key, value)
   use(fn)
 
   createScope(inputs?)
   get(syncReadyKey)
   getAsync(readyKey): Promise
-  has(key): key is keyof T
+  has(key: string | symbol): boolean
 
   get disposed(): boolean
   dispose(): Promise<void>
@@ -50,30 +50,13 @@ class Container<T extends DependenciesMap = Record<never, never>> {
 }
 ```
 
-## Опции контейнера
+`new Container()` создаёт пустой граф. Добавляйте сервисы методами регистрации и используйте `Container<Graph>` для типизации уже собранного контейнера.
 
-Конструктор принимает одну необязательную настройку:
+## Выбор реализации {#container-options}
 
-| Опция | Тип | По умолчанию | Назначение |
-| --- | --- | --- | --- |
-| `fast` | `boolean` | `false` | Выбирает между проверяемым изменяемым контрактом и непроверяемым контрактом фиксированного графа |
+В npm импорт `@inferdi/inferdi` выбирает development, когда загрузчик включает условие `development`. В остальных случаях загружается production. Типы корневого импорта описывают прикладной API для обеих реализаций. В JSR корневой импорт всегда загружает production.
 
-```ts
-const checked = new Container()
-const explicitChecked = new Container({ fast: false })
-const fast = new Container({ fast: true })
-```
-
-Вызов без опций и явное `{fast: false}` сохраняют проверки циклов и времени жизни во время выполнения. Они запрещают получение scoped-сервисов из корневого контейнера и при поиске учитывают точную, изменяемую цепочку родителей. Этот контракт подходит для разработки, тестов, горячей перезагрузки и графов, которые меняются после запуска.
-
-Литеральное `{fast: true}` сохраняет проверки TypeScript, но отключает проверки циклов и времени жизни во время выполнения, включая запрет scoped-сервисов в корневом контейнере. Дерево контейнеров должно оставаться фиксированным: скоуп обращается напрямую к владельцу реестра и сохраняет singleton-значения предков в своём локальном кэше. Дочерние скоупы наследуют настройку корневого контейнера.
-
-В дереве с fast-режимом завершите все вызовы `register*`, `.use()` и `.override()` до
-первого получения сервиса или `createScope()`, не меняйте дерево после активации и
-освобождайте дочерние контейнеры раньше предков. Этот контракт включает только
-литеральное значение `true`; другие значения во время выполнения оставляют проверяемый
-контракт. В разделе [Производительность](../guide/performance#fast-true)
-описано, на какие операции влияет выбор и когда этот компромисс оправдан.
+Импорты `@inferdi/inferdi/production` и `@inferdi/inferdi/development` выбирают реализацию явно. `@inferdi/inferdi/testing` предоставляет тот же конструктор, что и `/development`, внутри одного формата модулей, включая `.override()`.
 
 ## Методы регистрации
 
@@ -89,9 +72,11 @@ const fast = new Container({ fast: true })
 
 Параметр `lazyKey` у `registerClass` или `registerFactory` добавляет управляемую ленивую обёртку типа `LazySpec`. Если класс стал асинхронным из-за зависимостей, добавляется `AsyncLazySpec`. Фабрика `registerFactory`, возвращающая Promise, остаётся синхронной записью `Spec<Promise<T>>`, а её обёртка имеет тип `Lazy<Promise<T>>`. Если в графе нужен итоговый тип сервиса, используйте `registerAsyncFactory`.
 
+`registerClass`, `registerFactory` и `registerAsyncFactory` принимают `Lifetime | undefined`. При `undefined` действует singleton по умолчанию. Компилятор проверяет до восьми последних публичных перегрузок конструктора. Чтобы использовать более раннюю сигнатуру, передайте конструктор через переменную с этой сигнатурой.
+
 `registerAsyncFactory` поддерживает те же варианты времени жизни и необязательный пятый аргумент `lazyKey`. Основная запись хранит итоговый тип как `AsyncSpec`, а ленивая обёртка имеет тип `AsyncLazySpec<Awaited<ReturnType>, L>`. Классы, зависящие от самого сервиса, становятся асинхронными. Зависимость от обёртки остаётся синхронной: сервис получают через `getAsync()`, обёртку через `get()`.
 
-`registerAsyncFactory` и вызовы `registerClass`, в которых кортеж допускает асинхронный ключ, требуют неизменяемого кортежа зависимостей (`readonly`). InferDI один раз определяет асинхронные позиции и сохраняет ссылку на кортеж. Для литералов TypeScript автоматически выводит `readonly`. Вызовы `registerClass` только с синхронными зависимостями по-прежнему принимают изменяемые кортежи.
+`registerAsyncFactory` и вызовы `registerClass`, в которых кортеж допускает асинхронный ключ, требуют неизменяемого кортежа зависимостей (`readonly`). При регистрации InferDI запоминает порядок ключей зависимостей. Для литералов TypeScript автоматически выводит `readonly`. Вызовы `registerClass` только с синхронными зависимостями по-прежнему принимают изменяемые кортежи.
 
 У `registerFactory` с объявленным списком зависимостей и у `registerAsyncFactory` одинаковый порядок аргументов. Но функция синхронной фабрики получает контейнер, ограниченный ключами из `deps`, а функция асинхронной фабрики получает готовые значения зависимостей по порядку:
 
@@ -100,7 +85,11 @@ registerFactory(key, resolverFactory, deps, lifetime, lazyKey)
 registerAsyncFactory(key, valueFactory, deps, lifetime, lazyKey)
 ```
 
-`override` подменяет существующую регистрацию, кроме входных данных скоупа. `use` применяет функцию сборки модуля. Проверка `override` смотрит только в кэш текущего контейнера: она обнаруживает локально закэшированные singleton- и scoped-значения, `registerValue` и повторную подмену, но не отслеживает получение transient-сервисов. В проверяемом режиме она также не видит singleton-значения предка, полученные через дочерний контейнер. В fast-режиме такие значения сохраняются в локальном кэше и попадают под проверку. Выполняйте подмены до первого получения сервисов графа.
+Development отклоняет подмену сервиса, который создаётся или уже закэширован. Подмена также может быть отклонена, если закэшированный потребитель уже прочитал зависимость, даже transient. Некоторые завершённые чтения не оставляют следа, по которому можно заблокировать подмену. Если тесту нужна другая зависимость, соберите новый граф или скоуп.
+
+Значение подмены должно подходить каждой возможной регистрации выбранных ключей. Одна регистрация `Spec<number | string>` принимает оба типа. Если разные ветки регистрируют `Spec<number>` и `Spec<string>`, подменяйте сервис в ветке, где известен его конкретный тип.
+
+Один вызов с ключом типа union, широким `string` или `symbol` либо шаблоном вроде `` `plugin:${string}` `` регистрирует один фактический ключ. Граф резервирует все варианты для проверки коллизий. Типизированное разрешение, зависимости, подмены и вспомогательные типы карты сервисов используют гарантированные ключи. Основной ключ и lazy-ключ проверяются независимо. Возможные ключи именованного модуля можно указать через `Module<Requirements, Provides, PossibleKeys>`.
 
 ## Входные данные скоупа и разрешение {#scope-inputs-и-разрешение}
 
@@ -112,12 +101,18 @@ registerAsyncFactory(key, valueFactory, deps, lifetime, lazyKey)
 | `getAsync()` | Все готовые синхронные и декларативные асинхронные ключи |
 | `has()` | Любой строковый или символьный ключ; доказывает только наличие регистрации |
 
+Дочерний скоуп через `.has()` видит позднюю регистрацию предка, даже если его статический граф не содержит ключ.
+
+Регистрация фиксирует ключи зависимостей и их порядок. Последующие изменения исходного массива конструктора или асинхронной фабрики не влияют на разрешение.
+
 `has()` не доказывает готовность или синхронность ключа. Объявленные входные данные скоупа существуют только на уровне типов и не являются регистрациями, поэтому `has()` возвращает для них `false` даже после передачи значений в `createScope(inputs)`. Уточнение состояния типов описано в разделе [Входные данные скоупа](../core/scope-inputs), а Promise-поведение - в [Асинхронных зависимостях](../core/async-dependencies).
 
 ## Типы пространства имён Container {#типы-namespace}
 
 ```ts
 namespace Container {
+  type Scope<Graph>
+  type KeyReservation<K>
   type ReadyKeys<C>
   type SyncReadyKeys<C>
   type Resolve<C>
@@ -146,20 +141,18 @@ type AsyncLazy<T> = { readonly get: () => Promise<T> }
 type Lifetime = 'singleton' | 'scoped' | 'transient'
 type DependenciesMap = Record<
   string | symbol,
-  Spec<unknown, Lifetime>
+  Spec<unknown, Lifetime> | AsyncSpec<unknown, Lifetime>
 >
-
-interface ContainerOptions {
-  readonly fast?: boolean
-}
 
 interface Spec<V, L extends Lifetime = 'singleton'> {
   readonly type: V
   readonly lifetime: L
+  readonly async: false
 }
 
-interface AsyncSpec<V, L extends Lifetime = 'singleton'>
-  extends Spec<V, L> {
+interface AsyncSpec<V, L extends Lifetime = 'singleton'> {
+  readonly type: V
+  readonly lifetime: L
   readonly async: true
 }
 
@@ -176,22 +169,23 @@ interface AsyncLazySpec<V, TargetLifetime extends Lifetime>
 type SpecMap<M, L extends Lifetime = 'singleton'> = {
   [P in keyof M]: Spec<M[P], L>
 }
-
-type Module<TRequirements extends DependenciesMap, TProvides extends DependenciesMap> =
-  (c: Container<TRequirements>) => Container<TRequirements & TProvides>
 ```
+
+Контракт именованных модулей и подмен в тестах описан в разделе [Модули](../core/modules).
+
+Development отклоняет коллизии с видимыми регистрациями и переданными входами скоупа, в том числе при поздней регистрации у предка.
 
 `LazySpec` и `AsyncLazySpec` содержат закрытый признак режима, существующий только в системе типов. В явных описаниях `Container` и `Module` используйте эти именованные типы для управляемых ленивых обёрток. Признак не создаёт поля во время выполнения и не экспортируется.
 
 `Spec`, `AsyncSpec`, `LazySpec` и `AsyncLazySpec` описывают записи графа на уровне типов; их поля не добавляются в разрешённые значения сервисов.
 
-`ScopeInputMap<M>` преобразует конечный набор обязательных строковых и символьных свойств в описание входных данных скоупа. Он отклоняет необязательные и числовые ключи, `__proto__`, широкие индексные сигнатуры и объединения типов с разными наборами ключей. `WithRequirements<S, K>` добавляет к записи графа требования к входным ключам; это удобно для сервисов, возвращаемых именованным модулем. Полные определения условных типов приведены в опубликованных декларациях TypeScript.
+`ScopeInputMap<M>` преобразует конечный набор обязательных строковых и символьных свойств в описание входных данных скоупа. Он отклоняет необязательные и числовые ключи, широкие индексные сигнатуры и объединения типов с разными наборами ключей. `WithRequirements<S, K>` добавляет к записи графа требования к входным ключам; это удобно для сервисов, возвращаемых именованным модулем. Полные определения условных типов приведены в опубликованных декларациях TypeScript.
 
 ## Форма API адаптеров
 
 ### HTTP-адаптеры
 
-Fastify, Hono, Koa, Express и Elysia экспортируют:
+Адаптеры Fastify, Hono, Koa, Express и обеих версий Elysia предоставляют следующие экспорты.
 
 - функцию интеграции, например `inferdiFastify`
 - `skipInferdiDispose`
@@ -199,8 +193,11 @@ Fastify, Hono, Koa, Express и Elysia экспортируют:
 - структурные `InferdiScope`, `InferdiRoot`, `InferdiScopeOf`
 - типы опций и вспомогательные типы для конкретного фреймворка
 
+Оба адаптера Elysia экспортируют `inferdiElysia`. [Адаптер Elysia 1 (`@inferdi/elysia`)](../adapters/elysia) для Elysia `^1.4.20` помещает контейнер в `context.di`. [Адаптер Elysia 2 (`@inferdi/elysia2`)](../adapters/elysia2) для `2.0.0-rc.7` предоставляет его через `context.di.scope` и экспортирует тип поля `InferdiElysiaBinding`.
+
 ### React-адаптер
 
-React экспортирует `inferdiReact` и типы привязок контейнера, внешнего `Provider`, управляемого `ScopeProvider`, хуков сервисов, извлечения графа, стабильных синхронных и асинхронных ключей, а также опций жизненного цикла скоупа. `skipInferdiDispose` у этого адаптера нет: скоупы компонентов создаются после фиксации изменений и освобождаются при очистке эффектов React.
+- `@inferdi/react` экспортирует `inferdiReact`, `InferdiReactBinding`, `InferdiStableSyncKey`, `InferdiStableAsyncKey`. Биндинг предоставляет `Provider` и хуки `useContainer`, `useService`, `useAsyncService` и `useAsyncServices`.
+- `@inferdi/react/scopes` экспортирует `inferdiReactScope`, `InferdiReactScopeBinding<Scope, Input>`, `InferdiReactScopeOptions<Parent, Scope, Input>`. В дочернем биндинге также есть `ScopeProvider`.
 
 Точные имена и детали жизненного цикла описаны на страницах адаптеров.

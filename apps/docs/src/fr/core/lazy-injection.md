@@ -68,11 +68,10 @@ Les consommateurs scoped et transient peuvent utiliser des compagnons de toute d
 
 ## Scope capturé et libération
 
-L’enveloppe conserve le conteneur qui l’a résolue. Une enveloppe obtenue depuis un scope enfant continue à l’utiliser même après la création d’un autre enfant. Après la libération du scope capturé, `AsyncLazy.get()` renvoie une promesse rejetée.
+Le wrapper différé conserve le scope qui l’a résolu, même après l’ouverture d’un autre scope. Utilise-le tant que ce scope et ses ancêtres sont ouverts. Le développement signale les branches fermées. Pour `AsyncLazy.get()`, le diagnostic prend la forme d’une Promise rejetée.
 
 Le conteneur propriétaire libère les cibles singleton et scoped déjà résolues. Avant le premier `.get()`, aucune cible n’existe à libérer. La libération attend une initialisation singleton ou scoped déjà démarrée. Les résultats transient restent sous la responsabilité de l’appelant.
 
 ## Dépendances circulaires
 
-InferDI détecte les cycles synchrones, y compris les dépendances asynchrones déclaratives lors de la vérification préalable. `Lazy<singleton>` peut différer une relation singleton synchrone. `AsyncLazy` peut la déplacer après une frontière de promesse, hors du suivi synchrone des cycles. Si une initialisation retrouve sa propre promesse en attente via `AsyncLazy.get()`, les deux côtés attendent indéfiniment. Isole l’initialisation partagée, remonte-la ou supprime le cycle. Voir [Dépendances asynchrones](./async-dependencies).
-
+Le développement détecte les cycles synchrones lors de la résolution préalable. Un accès différé peut encore créer un cycle si un service attend sa propre initialisation. Le développement peut signaler les cycles d’attente observables entre promesses. Une attente indirecte peut rester bloquée. Voir [Erreurs](../reference/errors).

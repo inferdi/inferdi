@@ -7,7 +7,6 @@ This page summarizes the public core API. See the package README and TypeScript 
 ```ts
 import {
   Container,
-  type ContainerOptions,
   type DependenciesMap,
   type Lazy,
   type AsyncLazy,
@@ -19,13 +18,15 @@ import {
   type ScopeInputMap,
   type Spec,
   type SpecMap,
-  type WithRequirements
+  type WithRequirements,
+  type WithScope,
+  type ModuleContainer
 } from '@inferdi/inferdi'
 ```
 
 ```ts
 class Container<T extends DependenciesMap = Record<never, never>> {
-  constructor(options?: ContainerOptions)
+  constructor()
 
   declareScopeInputs<Inputs>()
   registerClass(key, Ctor, deps, lifetime?, lazyKey?)
@@ -35,13 +36,12 @@ class Container<T extends DependenciesMap = Record<never, never>> {
   registerFactory(key, factory, deps, lifetime, lazyKey)
   registerAsyncFactory(key, factory, deps, lifetime?, lazyKey?)
   registerValue(key, value)
-  override(key, value)
   use(fn)
 
   createScope(inputs?)
   get(syncReadyKey)
   getAsync(readyKey): Promise
-  has(key): key is keyof T
+  has(key: string | symbol): boolean
 
   get disposed(): boolean
   dispose(): Promise<void>
@@ -50,37 +50,13 @@ class Container<T extends DependenciesMap = Record<never, never>> {
 }
 ```
 
-## Container Options
+`new Container()` starts with an empty graph. Use registration methods to build the graph and `Container<Graph>` to describe a container that has already been built.
 
-The constructor accepts one optional setting:
+## Runtime selection {#container-options}
 
-| Option | Type | Default | Purpose |
-| --- | --- | --- | --- |
-| `fast` | `boolean` | `false` | Selects the checked mutable contract or the unchecked fixed-graph contract |
+On npm, `@inferdi/inferdi` selects development when the loader enables the `development` condition and production otherwise. The root declarations expose the application API in either case. JSR uses production at the root.
 
-```ts
-const checked = new Container()
-const explicitChecked = new Container({ fast: false })
-const fast = new Container({ fast: true })
-```
-
-The default and explicit `false` forms keep runtime cycle and lifetime checks,
-reject scoped resolution from the root, and preserve the exact mutable parent
-chain. Use this contract for development, tests, hot reload, and graphs that can
-change after startup.
-
-The literal `{fast: true}` keeps all compile-time checks but disables runtime
-cycle and lifetime bookkeeping, including the root-scoped guard. It treats the
-container tree as fixed, flattens scope lookup to the registry owner, and mirrors
-delegated singletons into local scope caches. Child scopes inherit the root
-configuration.
-
-In a fast tree, finish every `register*`, `.use()`, and `.override()` call before
-the first resolve or `createScope()`, keep the tree immutable after activation,
-and dispose children before ancestors. Only the literal value `true` enables this
-contract; other runtime values fall back to the checked contract. See
-[Performance](../guide/performance#fast-true) for the costs affected by this
-choice and guidance on when the trade-off is useful.
+Use `@inferdi/inferdi/production` or `@inferdi/inferdi/development` to select a runtime explicitly. `@inferdi/inferdi/testing` exposes the same constructor as `/development` within ESM or CJS, including `.override()`.
 
 ## Registration Methods
 
@@ -96,9 +72,11 @@ choice and guidance on when the trade-off is useful.
 
 A `lazyKey` on `registerClass` or `registerFactory` adds a managed `LazySpec`. An async-propagated class instead adds an `AsyncLazySpec`. A Promise-valued `registerFactory` remains a synchronous `Spec<Promise<T>>`, and its companion remains `Lazy<Promise<T>>`; use `registerAsyncFactory` when the graph should store the final service type.
 
+`registerClass`, `registerFactory`, and `registerAsyncFactory` accept `Lifetime | undefined`. An undefined lifetime selects the singleton default. The type checker considers up to the last eight public constructor overloads. For an earlier signature, pass the constructor through a variable typed with that signature.
+
 `registerAsyncFactory` accepts the same lifetimes and an optional fifth `lazyKey`. It records the final service type as `AsyncSpec`; the companion is `AsyncLazySpec<Awaited<ReturnType>, L>`. Dependent classes inherit async status from the target key, while a consumer of the wrapper remains synchronous. Use `getAsync()` for the target and `get()` for the wrapper.
 
-`registerAsyncFactory` and any `registerClass` call whose tuple may select an async key require readonly dependencies. InferDI classifies async positions once and retains the tuple reference. Inline literals infer readonly tuples; sync-only `registerClass` calls keep mutable-tuple compatibility.
+`registerAsyncFactory` and any `registerClass` call whose tuple may select an async key require readonly dependencies. InferDI records the order of the dependency keys at registration time. Inline literals infer readonly tuples; sync-only `registerClass` calls keep mutable-tuple compatibility.
 
 The deps-aware `registerFactory` and `registerAsyncFactory` use the same argument order but different callback contracts. The former receives a resolver limited to `deps`; the latter receives the dependency values positionally:
 
@@ -107,7 +85,11 @@ registerFactory(key, resolverFactory, deps, lifetime, lazyKey)
 registerAsyncFactory(key, valueFactory, deps, lifetime, lazyKey)
 ```
 
-`override` replaces an existing non-input registration and `use` applies a module builder. The `override` timing guard checks only the current container's cache. It catches locally cached singleton/scoped values, `registerValue`, and repeated overrides, but never records transient resolutions. In checked mode it also does not record ancestor-owned singletons resolved through a child; a fast child mirrors delegated singletons into its local cache, so the guard catches those. Apply overrides before resolving the dependency graph.
+Development rejects replacements of active or cached services. It can also reject a replacement when a cached consumer has read the dependency, even if the dependency itself was transient. Some completed reads leave no trace that can block an override. Build a fresh graph or scope when a test needs a different dependency.
+
+The replacement must be assignable to every possible registration for the selected keys. A single `Spec<number | string>` accepts either type. If branches register `Spec<number>` and `Spec<string>` separately, choose the replacement in the branch that builds the concrete graph.
+
+Each call with a union key, broad `string` or `symbol`, or a pattern such as `` `plugin:${string}` `` registers one actual key. The graph reserves all candidates for collision checks. Typed reads, dependency lists, overrides, and service map helpers use known keys. The primary key and its lazy companion are tracked separately. Named modules can declare possible outputs with `Module<Requirements, Provides, PossibleKeys>`.
 
 ## Scope Inputs and Resolution
 
@@ -119,12 +101,18 @@ registerAsyncFactory(key, valueFactory, deps, lifetime, lazyKey)
 | `getAsync()` | All ready sync and declarative async keys |
 | `has()` | Any string or symbol; proves registration only |
 
+A child can observe a late ancestor registration through `.has()` even when its static graph does not include that key.
+
+Registration captures dependency keys in order. Later changes to the original constructor or async factory dependency array have no effect.
+
 `has()` does not prove that a key is ready or synchronous. Declared scope inputs are type-only rather than registrations, so `has()` returns `false` for them even after `createScope(inputs)` supplies their values. Read [Scope Inputs](../core/scope-inputs) for type-state refinement and [Async Dependencies](../core/async-dependencies) for Promise behavior.
 
 ## Namespace Types
 
 ```ts
 namespace Container {
+  type Scope<Graph>
+  type KeyReservation<K>
   type ReadyKeys<C>
   type SyncReadyKeys<C>
   type Resolve<C>
@@ -153,20 +141,18 @@ type AsyncLazy<T> = { readonly get: () => Promise<T> }
 type Lifetime = 'singleton' | 'scoped' | 'transient'
 type DependenciesMap = Record<
   string | symbol,
-  Spec<unknown, Lifetime>
+  Spec<unknown, Lifetime> | AsyncSpec<unknown, Lifetime>
 >
-
-interface ContainerOptions {
-  readonly fast?: boolean
-}
 
 interface Spec<V, L extends Lifetime = 'singleton'> {
   readonly type: V
   readonly lifetime: L
+  readonly async: false
 }
 
-interface AsyncSpec<V, L extends Lifetime = 'singleton'>
-  extends Spec<V, L> {
+interface AsyncSpec<V, L extends Lifetime = 'singleton'> {
+  readonly type: V
+  readonly lifetime: L
   readonly async: true
 }
 
@@ -183,10 +169,11 @@ interface AsyncLazySpec<V, TargetLifetime extends Lifetime>
 type SpecMap<M, L extends Lifetime = 'singleton'> = {
   [P in keyof M]: Spec<M[P], L>
 }
-
-type Module<TRequirements extends DependenciesMap, TProvides extends DependenciesMap> =
-  (c: Container<TRequirements>) => Container<TRequirements & TProvides>
 ```
+
+For named module contracts and test overrides, see [Modules](../core/modules).
+
+The callback receives a `ModuleContainer`. Use it to read services and add registrations. A closure-style factory registered through the module view receives a read-only resolver. Apply test overrides, create scopes, and dispose through the concrete container outside the callback. Development rejects collisions with visible registrations and supplied scope inputs, including collisions from late ancestor writes.
 
 `LazySpec` and `AsyncLazySpec` carry a private type-only mode discriminant in
 the published declarations. Use the named interfaces for managed companions in
@@ -195,13 +182,13 @@ and is not exported.
 
 `Spec`, `AsyncSpec`, `LazySpec`, and `AsyncLazySpec` describe entries in the type-level graph; their fields are not properties added to resolved service values.
 
-`ScopeInputMap<M>` maps required finite string and symbol properties to scoped input entries. It rejects optional or numeric keys, `__proto__`, broad index signatures, and unions with different key sets. `WithRequirements<S, K>` attaches required input keys to a graph entry and is useful in named module outputs. Exact conditional definitions remain in the published TypeScript declarations.
+`ScopeInputMap<M>` maps required finite string and symbol properties to scoped input entries. It rejects optional or numeric keys, broad index signatures, and unions with different key sets. `WithRequirements<S, K>` attaches required input keys to a graph entry and is useful in named module outputs. Exact conditional definitions remain in the published TypeScript declarations.
 
 ## Adapter API Shapes
 
 ### HTTP Adapters
 
-Fastify, Hono, Koa, Express, and Elysia export:
+Fastify, Hono, Koa, Express, and both Elysia adapters export the following.
 
 - the integration function, such as `inferdiFastify`
 - `skipInferdiDispose`
@@ -209,8 +196,11 @@ Fastify, Hono, Koa, Express, and Elysia export:
 - structural `InferdiScope`, `InferdiRoot`, and `InferdiScopeOf` helpers
 - framework-specific option and context helper types
 
+Both Elysia adapters export `inferdiElysia`. The [Elysia 1 adapter (`@inferdi/elysia`)](../adapters/elysia) for Elysia `^1.4.20` exposes the container at `context.di`. The [Elysia 2 adapter (`@inferdi/elysia2`)](../adapters/elysia2) for `2.0.0-rc.7` exposes it at `context.di.scope` and exports the `InferdiElysiaBinding` type for that slot.
+
 ### React Adapter
 
-React exports `inferdiReact` and types for its binding, external `Provider`, managed `ScopeProvider`, service hooks, graph extraction, stable sync/async keys, and scope lifecycle options. It does not export `skipInferdiDispose` because component scopes follow React commit and effect cleanup rather than an HTTP request lifecycle.
+- `@inferdi/react` exports `inferdiReact`, `InferdiReactBinding`, `InferdiStableSyncKey`, `InferdiStableAsyncKey`. Call `inferdiReact` for a binding with `Provider`, `useContainer`, `useService`, `useAsyncService`, and `useAsyncServices`.
+- `@inferdi/react/scopes` exports `inferdiReactScope`, `InferdiReactScopeBinding<Scope, Input>`, `InferdiReactScopeOptions<Parent, Scope, Input>`. Call `inferdiReactScope` for a child binding with `ScopeProvider`.
 
 Use the adapter pages for exact names and lifecycle details.

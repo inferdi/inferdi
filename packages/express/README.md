@@ -13,6 +13,8 @@ Typed request scopes and response-aware cleanup, delivered as Express middleware
 
 [Get started](https://inferdi.com/adapters/express) · [InferDI](https://inferdi.com) · [All integrations](https://inferdi.com/adapters/)
 
+For Elysia, use [Elysia 1](https://inferdi.com/adapters/elysia) `^1.4.20` with [`@inferdi/elysia`](https://www.npmjs.com/package/@inferdi/elysia) or [Elysia 2](https://inferdi.com/adapters/elysia2) `2.0.0-rc.7` with [`@inferdi/elysia2`](https://www.npmjs.com/package/@inferdi/elysia2).
+
 **Read the docs in your language**
 
 [English](https://inferdi.com/adapters/express) · [中文](https://inferdi.com/zh/adapters/express) · [日本語](https://inferdi.com/ja/adapters/express) · [Español](https://inferdi.com/es/adapters/express) · [Русский](https://inferdi.com/ru/adapters/express) · [Deutsch](https://inferdi.com/de/adapters/express) · [Français](https://inferdi.com/fr/adapters/express)
@@ -27,7 +29,7 @@ InferDI is a TypeScript dependency injection container that checks how your serv
 
 **Keep your business logic yours.** Choose implementations explicitly where you assemble the application. Services receive ordinary constructor or function arguments, with no InferDI imports, decorators or metadata. You can test them directly and keep business policy independent of the framework and container. Reusable modules, lazy resolution and typed overrides support composition as the application grows.
 
-**Fast resolution, compact core.** InferDI core has zero runtime dependencies, an enforced budget under 3 KiB gzip and a single `Map.get()` fast path for cached services. In the [recorded core cached-singleton benchmark](https://github.com/inferdi/inferdi/blob/main/benchmarks/results/public-2026-08-17T16-46-00-483Z.json), default InferDI is **1.76× to 13.05× faster** than the compared containers, with runtime checks enabled. These are core operation measurements; adapter overhead and application performance depend on the workload. [Explore the benchmarks](https://inferdi.com/guide/performance).
+**Fast resolution, compact core.** InferDI core has zero runtime dependencies. The production runtime resolves a local cache hit with one `Map.get()`. Development checks the graph and lifecycle. The benchmark measures core operations. [InferDI 7.0 benchmark data](https://github.com/inferdi/inferdi/blob/main/benchmarks/results/public-2026-12-07T12-40-34-447Z.json) · [Performance guide](https://inferdi.com/guide/performance)
 
 Static checks cover the declared graph within TypeScript’s limits; casts can bypass them and structurally identical dependency types remain interchangeable.
 
@@ -41,7 +43,7 @@ Static checks cover the declared graph within TypeScript’s limits; casts can b
 
 ## Lifecycle essentials
 
-Automatic cleanup follows the response’s `finish` or `close` event. Setup failure releases the unfinished scope and passes only the original error to `next`. Cleanup failures go to `onDisposeError` or `console.error`.
+Automatic cleanup follows the response’s `finish` or `close` event. Setup failure releases the unfinished scope and restores any previous `req.di`. Errors reach `next` unchanged when Express can route them to error middleware. A routing signal or falsy failure becomes an `Error` with the original value as its `cause`. Cleanup failures go to `onDisposeError` or `console.error`.
 
 `skipInferdiDispose(req)` transfers disposal to application code. **That ownership remains yours if a route later fails:** Express callback middleware cannot observe a handled downstream exception at cleanup time. Dispose retained scopes from your own completion and error paths.
 
@@ -49,7 +51,7 @@ Setting `autoDispose` to `false`, or returning `false` from its predicate, also 
 
 ## Get started
 
-Express 5 · Node.js 18+ · TypeScript 5.2+ · InferDI 6. TypeScript applications also need `@types/express`.
+Express 5 · Node.js 18+ · TypeScript 5.2+ · InferDI 7. TypeScript applications also need `@types/express`.
 
 Available on [npm](https://www.npmjs.com/package/@inferdi/express) and [JSR](https://jsr.io/@inferdi/express), alongside [`@inferdi/inferdi`](https://www.npmjs.com/package/@inferdi/inferdi).
 
@@ -59,4 +61,4 @@ Installation, request declaration merging, lifecycle options, streaming and erro
 
 [GitHub](https://github.com/inferdi/inferdi) · [Report an issue](https://github.com/inferdi/inferdi/issues) · [MIT license](https://github.com/inferdi/inferdi/blob/main/LICENSE)
 
-A single `skipInferdiDispose(req)` call applies to every InferDI middleware instance on that request. Application code must retain and dispose every scope; `req.di` exposes the scope assigned by the last middleware.
+A single `skipInferdiDispose(req)` call applies to every InferDI middleware instance on that request. Application code must retain and dispose every scope; `req.di` exposes the scope assigned by the last middleware. Cleanup hooks sharing `req.di` run serially, each with its own scope visible until the hook settles.

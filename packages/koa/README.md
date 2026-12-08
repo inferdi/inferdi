@@ -13,6 +13,8 @@ Bring compiler-checked DI to Koa, with cleanup that waits for your streams.
 
 [Get started](https://inferdi.com/adapters/koa) · [InferDI](https://inferdi.com) · [All integrations](https://inferdi.com/adapters/)
 
+For Elysia, use [Elysia 1](https://inferdi.com/adapters/elysia) `^1.4.20` with [`@inferdi/elysia`](https://www.npmjs.com/package/@inferdi/elysia) or [Elysia 2](https://inferdi.com/adapters/elysia2) `2.0.0-rc.7` with [`@inferdi/elysia2`](https://www.npmjs.com/package/@inferdi/elysia2).
+
 **Read the docs in your language**
 
 [English](https://inferdi.com/adapters/koa) · [中文](https://inferdi.com/zh/adapters/koa) · [日本語](https://inferdi.com/ja/adapters/koa) · [Español](https://inferdi.com/es/adapters/koa) · [Русский](https://inferdi.com/ru/adapters/koa) · [Deutsch](https://inferdi.com/de/adapters/koa) · [Français](https://inferdi.com/fr/adapters/koa)
@@ -27,7 +29,7 @@ InferDI is a TypeScript dependency injection container that checks how your serv
 
 **Keep your business logic yours.** Choose implementations explicitly where you assemble the application. Services receive ordinary constructor or function arguments, with no InferDI imports, decorators or metadata. You can test them directly and keep business policy independent of the framework and container. Reusable modules, lazy resolution and typed overrides support composition as the application grows.
 
-**Fast resolution, compact core.** InferDI core has zero runtime dependencies, an enforced budget under 3 KiB gzip and a single `Map.get()` fast path for cached services. In the [recorded core cached-singleton benchmark](https://github.com/inferdi/inferdi/blob/main/benchmarks/results/public-2026-08-17T16-46-00-483Z.json), default InferDI is **1.76× to 13.05× faster** than the compared containers, with runtime checks enabled. These are core operation measurements; adapter overhead and application performance depend on the workload. [Explore the benchmarks](https://inferdi.com/guide/performance).
+**Fast resolution, compact core.** InferDI core has zero runtime dependencies. The production runtime resolves a local cache hit with one `Map.get()`. Development checks the graph and lifecycle. The benchmark measures core operations. [InferDI 7.0 benchmark data](https://github.com/inferdi/inferdi/blob/main/benchmarks/results/public-2026-12-07T12-40-34-447Z.json) · [Performance guide](https://inferdi.com/guide/performance)
 
 Static checks cover the declared graph within TypeScript’s limits; casts can bypass them and structurally identical dependency types remain interchangeable.
 
@@ -47,9 +49,36 @@ Cleanup follows the Node response’s `finish` or `close` event. This also appli
 
 Setup failure releases the unfinished scope and rethrows the original error. Cleanup failures go to `onDisposeError` or Koa’s application error event, preserving the response.
 
+`setupScope` can read the new scope from `ctx.state[key]`. The other state fields and custom context properties keep their types.
+
+A literal key guarantees a state property. Dynamic keys only guarantee the selected slot. For a broad string, declare the application and middleware state types to keep Koa’s permissive default index type from erasing the optional lookup type.
+
+### Choose a separate scope key
+
+Both adapters reject an incompatible slot type when it is supplied to the adapter. A slot declared only on the application is checked at runtime. Move the InferDI scope to a separate key such as `requestScope` to preserve upstream `di`.
+
+With a root that registers `label`, the handler can use both values.
+
+```ts
+const app = new Koa<{di: string}>()
+  .use(async (ctx, next) => {
+    ctx.state.di = 'upstream'
+    await next()
+  })
+  .use(inferdiKoa({container: root, key: 'requestScope'}))
+  .use((ctx) => {
+    ctx.body = {
+      source: ctx.state.di.toUpperCase(),
+      service: ctx.state.requestScope.get('label')
+    }
+  })
+```
+
+The adapter checks the selected key before creating a scope and again before exposing it. It accepts `undefined` or a value with a callable `dispose()`. Any other value produces a key-specific error and stays in place. If a factory has already created a scope, the adapter disposes it through the exposure-failure path before reporting the collision.
+
 ## Get started
 
-Koa 3 · Node.js 18+ · TypeScript 5.2+ · InferDI 6. TypeScript applications also need `@types/koa`.
+Koa 3 · Node.js 18+ · TypeScript 5.2+ · InferDI 7. TypeScript applications also need `@types/koa`.
 
 Available on [npm](https://www.npmjs.com/package/@inferdi/koa) and [JSR](https://jsr.io/@inferdi/koa), alongside [`@inferdi/inferdi`](https://www.npmjs.com/package/@inferdi/inferdi).
 
@@ -59,4 +88,4 @@ Installation, concrete state types, custom keys, lifecycle options and streaming
 
 [GitHub](https://github.com/inferdi/inferdi) · [Report an issue](https://github.com/inferdi/inferdi/issues) · [MIT license](https://github.com/inferdi/inferdi/blob/main/LICENSE)
 
-A single `skipInferdiDispose(ctx)` call applies to every InferDI middleware instance on that request, including instances with different state keys. Application code must dispose every retained scope.
+A single `skipInferdiDispose(ctx)` call applies to every InferDI middleware instance on that request, including instances with different state keys. Application code must dispose every retained scope. Cleanup hooks sharing a state key run serially with their own scope visible until they settle. After cleanup the previously visible slot is restored.

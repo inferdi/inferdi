@@ -12,8 +12,9 @@ InferDI アダプターは正確なコンテナー型をフレームワーク li
 | [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4    | `c.var.di`     | なし       |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)         | Koa v3     | `ctx.state.di` | なし       |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5  | `req.di`       | なし       |
-| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)   | Elysia v1  | `context.di`   | あり       |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19   | React context  | 外部 `Provider` |
+| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | あり |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | あり |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2.8+   | React context  | 外部 `Provider` |
 
 React は以下の request lifecycle ではなく、コンポーネント lifecycle を使います。外部 `Provider` はコンテナーを dispose せず、managed `ScopeProvider` は commit 後に子 scope を作成して必ず dispose します。詳しくは [React アダプター](./react) を参照してください。
 
@@ -21,11 +22,10 @@ React は以下の request lifecycle ではなく、コンポーネント lifecy
 
 スコープドモードでは、すべてのアダプターが各リクエストに対して同じステップを実行します。
 
-1. リクエストが開始されると、ルートコンテナからスコープを **作成** します（`createScope`、デフォルトは `root.createScope()`）。
-2. フレームワークネイティブの場所でスコープを **公開** します。Hono、Koa、Express、Elysia はセットアップ前に公開します。Fastify はセットアップ成功後に `request.di` を公開し、セットアップ失敗時のクリーンアップ中だけ一時的に公開します。クリーンアップフックは公開スロットを参照できますが、エラーハンドラーには構築途中のスコープを渡しません。
-3. ハンドラー実行前に追加の初期化が必要なら、`setupScope` でスコープを **セットアップ** します。非同期でもかまいません。
-4. リクエストを **処理** します。ルートハンドラーとフレームワークのエラーハンドラーが、公開されたスコープからサービスを解決します。
-5. 所有権が移譲されていない限り、フレームワークの安全な完了ポイントでスコープを **破棄** します（`disposeScope`、デフォルトは `scope.dispose()`）。
+1. ルートコンテナーからスコープを **作成** します（`createScope`、デフォルトは `root.createScope()`）。Elysia 2 では入力の検証に成功してから作成します。
+2. ハンドラー実行前に追加の初期化が必要なら、`setupScope` でスコープを **セットアップ** します。非同期でもかまいません。 Hono、Koa、Express は `setupScope` の前にコンテキストにスコープを設定します。どちらの Elysia アダプターも `setupScope` の後にスコープを公開します。Elysia 1 は検証前に、Elysia 2 は検証後にセットアップを実行します。Fastify はセットアップ成功後に `request.di` を設定し、失敗時はクリーンアップフックの実行中だけスコープを公開します。
+3. リクエストを **処理** します。ルートハンドラーは公開されたスコープを使います。フレームワークが公開していれば、エラーハンドラーも使えます。
+4. 所有権が移譲されていない限り、フレームワークの安全な完了ポイントでスコープを **破棄** します（`disposeScope`、デフォルトは `scope.dispose()`）。
 
 ### 共通オプション
 
@@ -42,16 +42,17 @@ React は以下の request lifecycle ではなく、コンポーネント lifecy
 ### エラーと所有権のルール
 
 - **セットアップの失敗は元のエラーのみを表面化します。** `setupScope` がスローした場合、アダプターは構築途中のスコープを破棄し、そのエラーを再送出します。このクリーンアップ中のクリーンアップ失敗は `onDisposeError`（またはシンク）に送られ、表面化されるエラーに集約されることはありません。
-- **失敗したリクエストもスコープを破棄します。** `skipInferdiDispose` は *成功した* レスポンスでのみクリーンアップを抑制します。エラーパスでは、それに関係なくスコープを破棄します。Express は例外です。コールバックミドルウェアは処理済みのルートエラーを観測できないため、スキップされた失敗した Express リクエストはアプリケーション所有のままになります。
-- **`autoDispose: false` と `skipInferdiDispose` は所有権を移譲します。** その後は、あなたのコードが正しいフレームワークの境界でスコープを破棄する責任を負います。
+- **検知したルートエラーがスキップを無効にします。** `autoDispose` は引き続き適用されます。Express は処理済みのルートエラーを検知できません。どちらの Elysia バージョンでも、先に実行された `onError` がレスポンスを返すとアダプターがエラーを検知できないことがあります。こうした場合はスキップが有効なままです。
+- **引き渡し後はアプリケーションが所有権を引き受けられます。** `autoDispose: false`、判定結果が `false`、または `skipInferdiDispose` が有効な場合、アプリケーションが自身の完了時点でスコープを破棄します。Elysia 2 は引き渡し前に中断を検知すると、手動モードでも作成済みのスコープを破棄します。
 - **レスポンスが生成された後のクリーンアップエラーはシンクにルーティングされ、握りつぶされます。** レスポンスはすでに送信されているため、遅れたクリーンアップ失敗がそれを破損させることは決してありません。
 
 ## 重要な違い
 
 | アダプター   | 違い                                                                                                      |
 |---------|---------------------------------------------------------------------------------------------------------|
-| Fastify | `onResponse` で破棄します。中断時のクリーンアップは `onRequestAbort` を使用します。ルートの破棄は `disposeRootOnClose` でオプトインできます。       |
+| Fastify | `onResponse` で破棄します。中断時のクリーンアップは `reply.raw` `close` を使用します。ルートの破棄は `disposeRootOnClose` でオプトインできます。       |
 | Hono    | `await next()` の後に破棄します。ストリーミングヘルパーはストリーム作業が終わる前に戻ることがあるため、ストリーミングルートではしばしば `skipInferdiDispose` が必要です。 |
 | Koa     | Node レスポンスの `finish` または `close` を待つため、通常のストリームボディにはスキップは不要です。                                          |
 | Express | コールバックミドルウェアから処理済みのダウンストリームのルートエラーを検出できません。スキップされた失敗したリクエストはアプリケーション所有のままになります。                         |
-| Elysia  | クリーンアップは `onAfterResponse` にバインドされています。そのフックに到達しなかった場合、スコープが保持するリソースはアダプターによって解放できません。                  |
+| Elysia 1  | クリーンアップは `onAfterResponse` にバインドされています。そのフックに到達しなかった場合、スコープが保持するリソースはアダプターによって解放できません。                  |
+| Elysia 2 | 引き渡し後は `defer` を使います。一部のレスポンスでラップされたストリームは破棄後も動作し続け、切断時にはジェネレーターの再開より先に破棄されることがあります。[ストリーミングと手動破棄](./elysia2#streaming)を参照してください。 |

@@ -5,12 +5,13 @@
 ## Установка
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/express express
-pnpm add -D @types/express
+pnpm add @inferdi/inferdi @inferdi/express express@^5
+pnpm add -D @types/express@^5
 ```
 
 ```ts
 import express from 'express'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
 import { inferdiExpress } from '@inferdi/express'
 ```
@@ -20,8 +21,8 @@ import { inferdiExpress } from '@inferdi/express'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
-  ip?: string
+  userId?: string | undefined
+  ip?: string | undefined
 }
 
 class Users {
@@ -52,7 +53,7 @@ const app = express()
 app.use(inferdiExpress({
   container: root,
   createScope: (_root, req) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: req.get('x-user-id') || undefined,
     ip: req.ip
   })
@@ -110,3 +111,5 @@ app.get('/background', (req, res) => {
 Express не может надёжно определить, нужно ли принудительно освободить скоуп после обработанной ошибки маршрута, если автоочистка была пропущена. Middleware Express работает через обратные вызовы: после `next()` адаптер не видит ошибку последующего обработчика, если её перехватил обработчик ошибок. Если маршрут вызвал `skipInferdiDispose(req)`, а затем завершился ошибкой, скоуп остаётся во владении приложения. Освобождайте его в своём обработчике ошибок или не отключайте автоочистку на таких маршрутах.
 
 Один вызов `skipInferdiDispose(req)` действует на все экземпляры middleware InferDI в этом запросе. Приложение должно сохранить и самостоятельно освободить каждый скоуп; `req.di` содержит скоуп, назначенный последним middleware.
+
+При ошибке setup адаптер восстанавливает прежнее значение `req.di`. Значения, которые Express воспринимает как сигналы маршрутизации, передаются в виде `Error` с исходным значением в `cause`. Хуки очистки с общим `req.di` выполняются последовательно, и каждый видит свой скоуп до завершения.

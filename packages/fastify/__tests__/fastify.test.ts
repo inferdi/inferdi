@@ -6,8 +6,10 @@ import Fastify, {
   type FastifyRequest
 } from 'fastify'
 import {describe, expect, it, vi} from 'vitest'
-import {Container} from '@inferdi/inferdi'
+import {Container as ProductionContainer} from '@inferdi/inferdi/production'
+import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
 import {
+  createInferdiFastifyPlugin,
   inferdiFastify,
   skipInferdiDispose,
   type InferdiScope,
@@ -180,6 +182,44 @@ class TestRoot implements InferdiScope {
 }
 
 describe('@inferdi/fastify', () => {
+  it('drains a scope after setup finishes when setup already sent a response', async () => {
+    const app = Fastify()
+    const root = new TestRoot()
+    const responseHook = deferred()
+    const releaseSetup = deferred()
+    const cleaned = deferred()
+    const handler = vi.fn()
+    app.register(createInferdiFastifyPlugin({
+      container: root,
+      async setupScope(scope, _request, reply) {
+        reply.send('sent during setup')
+        await releaseSetup.promise
+        expect(scope.disposeCalls).toBe(0)
+      },
+      async disposeScope(scope, request) {
+        expect((request as RequestWithScope).di).toBe(scope)
+        await scope.dispose()
+        cleaned.resolve()
+      }
+    }))
+    app.addHook('onResponse', async () => { responseHook.resolve() })
+    app.get('/', handler)
+
+    try {
+      const request = app.inject('/')
+      await responseHook.promise
+      expect(root.scopes[0]?.disposeCalls).toBe(0)
+      releaseSetup.resolve()
+      expect((await request).body).toBe('sent during setup')
+      await cleaned.promise
+      expect(handler).not.toHaveBeenCalled()
+      expect(root.scopes[0]?.disposeCalls).toBe(1)
+    } finally {
+      releaseSetup.resolve()
+      await app.close()
+    }
+  })
+
   it('creates one request scope and disposes it after a successful response', async () => {
     const app = Fastify()
     const root = new TestRoot()
@@ -203,7 +243,10 @@ describe('@inferdi/fastify', () => {
     await app.close()
   })
 
-  it('resolves and disposes a real input-refined async Container scope', async () => {
+  it.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('resolves and disposes a real input-refined async Container scope ($runtime)', async ({Container}) => {
     const app = Fastify()
     const resourceDisposed = deferred()
     const laterOnResponse = deferred<boolean>()
@@ -222,7 +265,8 @@ describe('@inferdi/fastify', () => {
           }
         }),
         ['requestId'],
-        'scoped'
+        'scoped',
+        'serviceLazy'
       )
     const createRequestScope = (requestId: string) => root.createScope({ requestId })
     type RequestScope = ReturnType<typeof createRequestScope>
@@ -247,7 +291,10 @@ describe('@inferdi/fastify', () => {
     })
     app.get('/service', async (request) => {
       const scope = (request as FastifyRequest & { di: RequestScope }).di
-      const service = await scope.getAsync('service')
+      const lazy = scope.get('serviceLazy')
+      const pending = lazy.get()
+      expect(scope.getAsync('service')).toBe(pending)
+      const service = await pending
       return { requestId: service.requestId }
     })
 
@@ -265,6 +312,73 @@ describe('@inferdi/fastify', () => {
     expect(resourceDisposeCalls).toBe(1)
 
     await app.close()
+  })
+
+  describe.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('setup and cleanup callbacks ($runtime)', ({Container}) => {
+    it.each([undefined, false, 0])('stops the hook chain on a falsy setup error (%s)', async (cause) => {
+      const app = Fastify()
+      const root = new Container()
+      const scope = root.createScope()
+      let received: Error | undefined
+      let handedOff = false
+      await app.register(inferdiFastify, {
+        container: root, createScope: () => scope,
+        async setupScope() { throw cause }
+      })
+      app.addHook('onRequest', (_request, _reply, done) => {
+        handedOff = true
+        done()
+      })
+      app.setErrorHandler((error: Error, _request, reply) => {
+        received = error
+        reply.code(500).send('handled')
+      })
+      app.get('/', () => 'unexpected route')
+
+      try {
+        expect((await app.inject('/')).body).toBe('handled')
+        expect(received).toBeInstanceOf(Error)
+        expect(received?.cause).toBe(cause)
+        expect(scope.disposed).toBe(true)
+        expect(handedOff).toBe(false)
+      } finally {
+        await app.close()
+      }
+    })
+
+    it('runs the next onResponse hook synchronously after a synchronous custom cleanup', async () => {
+      const app = Fastify()
+      const events: string[] = []
+      const root = new Container().registerFactory('resource', () => ({
+        dispose() {
+          events.push('dispose')
+          queueMicrotask(() => events.push('microtask'))
+        }
+      }), [], 'scoped')
+      const scope = root.createScope()
+      scope.get('resource')
+      await app.register(createInferdiFastifyPlugin({
+        container: root, createScope: () => scope,
+        autoDispose: () => true,
+        disposeScope(requestScope) { requestScope[Symbol.dispose]() }
+      }))
+      app.addHook('onResponse', (_request, _reply, done) => {
+        events.push('next')
+        done()
+      })
+      app.get('/', () => 'ok')
+
+      try {
+        expect((await app.inject('/')).body).toBe('ok')
+        await delay(0)
+        expect(events).toEqual(['dispose', 'next', 'microtask'])
+      } finally {
+        await app.close()
+      }
+    })
   })
 
   it('disposes a synchronous scope without scheduling a microtask', async () => {
@@ -1365,6 +1479,79 @@ describe('@inferdi/fastify client abort', () => {
     return request
   }
 
+  it('lets onResponse own cleanup when a completed connection closes during disposal', async () => {
+    const app = Fastify()
+    const root = new TestRoot()
+    const release = deferred()
+    const cleanupStarted = deferred()
+    const cleanupFinished = deferred()
+    const closed = deferred<boolean>()
+    const dispose = vi.fn(async (scope: TestScope) => {
+      cleanupStarted.resolve()
+      await release.promise
+      await scope.dispose()
+      cleanupFinished.resolve()
+    })
+    app.register(createInferdiFastifyPlugin({container: root, disposeScope: dispose}))
+    app.get('/', (_request, reply) => {
+      reply.raw.once('close', () => closed.resolve(reply.raw.writableFinished))
+      return 'done'
+    })
+
+    const port = await listenOn(app)
+    const client = http.get({host: '127.0.0.1', port, agent: false}, (response) => response.resume())
+    client.on('error', () => {})
+    try {
+      await cleanupStarted.promise
+      expect(await closed.promise).toBe(true)
+      expect(dispose).toHaveBeenCalledTimes(1)
+      release.resolve()
+      await cleanupFinished.promise
+      expect(root.scopes[0]?.disposeCalls).toBe(1)
+    } finally {
+      release.resolve()
+      client.destroy()
+      await app.close()
+    }
+  })
+
+  it('releases the scope when a client disconnects after the POST body was consumed', async () => {
+    const app = Fastify()
+    const root = new TestRoot()
+    const consumed = deferred<boolean>()
+    const release = deferred()
+    const requestAborted = vi.fn((_request, done) => done())
+    app.register(inferdiFastify, {container: root})
+    app.addHook('onRequestAbort', requestAborted)
+    app.post('/consumed', async (request) => {
+      consumed.resolve(request.raw.complete && request.raw.readableEnded)
+      await release.promise
+      return 'done'
+    })
+
+    const port = await listenOn(app)
+    const client = http.request({
+      host: '127.0.0.1',
+      port,
+      path: '/consumed',
+      method: 'POST',
+      headers: {'content-type': 'text/plain', 'content-length': 1}
+    })
+    client.on('error', () => {})
+    try {
+      client.end('x')
+      expect(await consumed.promise).toBe(true)
+      client.destroy()
+      await waitFor(() => root.scopes[0]?.disposed === true)
+      expect(root.scopes[0]?.disposeCalls).toBe(1)
+      expect(requestAborted).not.toHaveBeenCalled()
+    } finally {
+      release.resolve()
+      client.destroy()
+      await app.close()
+    }
+  })
+
   it('disposes the request scope when the client aborts before the response', async () => {
     const app = Fastify()
     const root = new TestRoot()
@@ -1428,6 +1615,7 @@ describe('@inferdi/fastify client abort', () => {
     const root = new TestRoot()
     let entered = false
     let aborted = false
+    let exposed: RequestWithScope | undefined
     let release: () => void = () => {}
     const handlerGate = new Promise<void>((resolve) => {
       release = resolve
@@ -1440,6 +1628,7 @@ describe('@inferdi/fastify client abort', () => {
     })
     app.get('/slow', async (request) => {
       skipInferdiDispose(request)
+      exposed = request as RequestWithScope
       entered = true
       await handlerGate
       return { ok: true }
@@ -1452,10 +1641,17 @@ describe('@inferdi/fastify client abort', () => {
     await waitFor(() => aborted)
     await delay(50)
 
-    expect(root.scopes[0]?.disposeCalls).toBe(0)
-
-    release()
-    await app.close()
+    const scope = root.scopes[0]
+    try {
+      expect(exposed?.di).toBe(scope)
+      expect(scope?.disposeCalls).toBe(0)
+      await scope?.dispose()
+    } finally {
+      release()
+      await app.close()
+    }
+    expect(scope?.disposed).toBe(true)
+    expect(scope?.disposeCalls).toBe(1)
   })
 
   it('honors autoDispose: false on abort (manual ownership)', async () => {

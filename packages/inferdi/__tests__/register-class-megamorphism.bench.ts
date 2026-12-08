@@ -1,5 +1,8 @@
+import {Container as Development} from '../src/development'
 import {bench, describe} from 'vitest'
-import {Container} from '../src/Container'
+import {Container} from '../src/production'
+
+const createContainer = (development: boolean): Container => development ? new Development() : new Container()
 
 type Kind = 'singleton' | 'transient' | 'scoped'
 
@@ -71,7 +74,7 @@ function buildFixture(
   strict: boolean,
   distinctDependencyKeys = false
 ): Fixture {
-  const container = new Container(strict ? {} : {fast: true}) as unknown as RuntimeContainer
+  const container = createContainer(strict) as unknown as RuntimeContainer
   const sharedDeps = Array.from({length: arity}, (_, index) => `dep${index}`)
 
   for (let index = 0; index < arity; index++) container.registerValue(sharedDeps[index]!, index + 1)

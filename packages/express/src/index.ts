@@ -36,7 +36,11 @@
  * @module
  */
 
+// @ts-types="npm:@types/express@^5.0.0"
 import type { Request, RequestHandler, Response } from 'express'
+
+// Type the host's global console for JSR source checks.
+declare const console: typeof import('node:console')
 
 /**
  * A value of type `T` or a promise resolving to it. Used by scope hooks so they
@@ -76,27 +80,29 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
 export type InferdiScopeOf<Root extends InferdiRoot> =
   ReturnType<Root['createScope']>
 
+type CreateScope<Root, Scope> = (
+  root: Root,
+  req: Request,
+  res: Response
+) => MaybePromise<Scope>
+
 /**
  * Options for {@link inferdiExpress}.
  *
  * @template Root  - The root container type.
  * @template Scope - The per-request scope type.
  */
-export interface InferdiExpressOptions<
+export type InferdiExpressOptions<
   Root extends InferdiRoot,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
-> {
+> = {
   /** The root container. It is never disposed by this middleware. */
   readonly container: Root
   /**
    * Overrides how a request scope is created. Defaults to
    * `root.createScope()`. May be async.
    */
-  readonly createScope?: (
-    root: Root,
-    req: Request,
-    res: Response
-  ) => MaybePromise<Scope>
+  readonly createScope?: CreateScope<Root, Scope>
   /**
    * Optional hook to hydrate the freshly created scope before route handlers
    * can read it from `req.di`.
@@ -131,7 +137,9 @@ export interface InferdiExpressOptions<
     req: Request,
     res: Response
   ) => MaybePromise<void>
-}
+} & (InferdiScopeOf<Root> extends Scope ? unknown : {
+  readonly createScope: CreateScope<Root, Scope>
+})
 
 type RequestWithDi<Scope extends InferdiScope> = Request & {
   di: Scope
@@ -142,6 +150,10 @@ type DisposeScope<Scope extends InferdiScope> = (
   req: Request,
   res: Response
 ) => MaybePromise<void>
+
+function disposeDefaultScope(scope: InferdiScope): MaybePromise<void> {
+  return scope.dispose()
+}
 
 type AutoDispose = InferdiExpressOptions<InferdiRoot>['autoDispose']
 
@@ -219,61 +231,78 @@ function logCleanupErrors(errors: unknown[]): void {
   }
 }
 
-function clearRequestScope<Scope extends InferdiScope>(
-  req: RequestWithDi<Scope>
-): void {
-  delete (req as { di?: Scope }).di
+const pendingSlotWork = new WeakMap<Request, Promise<unknown>>()
+
+function inRequestSlot<T>(req: Request, run: () => T | PromiseLike<T>): T | Promise<T> {
+  const pending = pendingSlotWork.get(req)
+  const result = pending === undefined ? run() : pending.then(run, run)
+  return isPromiseLike(result) ? trackSlotWork(req, result) : result
 }
 
-function nextSetupFailure<Scope extends InferdiScope>(
+function trackSlotWork<T>(req: Request, result: PromiseLike<T>): Promise<T> {
+  const work = Promise.resolve(result)
+  pendingSlotWork.set(req, work)
+  const release = () => {
+    if (pendingSlotWork.get(req) === work) pendingSlotWork.delete(req)
+  }
+  void work.then(release, release)
+  return work
+}
+
+function restoreSlot<Scope extends InferdiScope>(
   req: RequestWithDi<Scope>,
-  next: (error?: unknown) => void,
-  error: unknown
+  hadSlot: boolean,
+  previous: Scope | undefined
 ): void {
-  clearRequestScope(req)
-  next(error)
+  if (hadSlot) (req as {di: Scope | undefined}).di = previous
+  else delete (req as {di?: Scope}).di
 }
 
-/*
- * Setup / activation failures happen before the response is produced, so the
- * error is surfaced through `next(err)`. The disposal teardown still runs
- * through the shared `disposeWithErrors`, so a custom `onDisposeError` sees
- * setup-cleanup failures exactly as it sees post-response ones. Finding 2:
- * only the original lifecycle error is surfaced; any cleanup error
- * `onDisposeError` does not handle is logged, never aggregated into it. `req.di`
- * is cleared so downstream error handlers never observe a half-built scope
- */
-function handleOwnedScopeFailure<Scope extends InferdiScope>(
+function forwardError(next: (error?: unknown) => void, error: unknown): void {
+  // Express uses falsy values and these strings to control routing.
+  next(!error || error === 'route' || error === 'router'
+    ? new Error('InferDI Express scope setup failed', {cause: error})
+    : error)
+}
+
+function disposeAfterSetupFailure<Scope extends InferdiScope>(
   scope: Scope,
   req: RequestWithDi<Scope>,
   res: Response,
-  lifecycleError: unknown,
   disposeScope: DisposeScope<Scope>,
   onDisposeError: DisposeErrorHandler,
-  next: (error?: unknown) => void
-): void {
-  skippedRequests.delete(req)
-
+  hadSlot?: boolean,
+  previous?: Scope
+): void | PromiseLike<void> {
   const errors: unknown[] = []
-  const disposing = disposeWithErrors(
-    scope,
-    req,
-    res,
-    disposeScope,
-    onDisposeError,
-    errors
-  )
-
-  if (isPromiseLike(disposing)) {
-    void Promise.resolve(disposing).then(() => {
-      logCleanupErrors(errors)
-      nextSetupFailure(req, next, lifecycleError)
-    })
-    return
+  const disposing = disposeWithErrors(scope, req, res, disposeScope, onDisposeError, errors)
+  const finish = () => {
+    logCleanupErrors(errors)
+    if (hadSlot !== undefined) restoreSlot(req, hadSlot, previous)
   }
+  if (isPromiseLike(disposing)) return disposing.then(finish)
+  finish()
+}
 
-  logCleanupErrors(errors)
-  nextSetupFailure(req, next, lifecycleError)
+function forwardOwnedFailure<Scope extends InferdiScope>(
+  scope: Scope,
+  req: RequestWithDi<Scope>,
+  res: Response,
+  next: (error?: unknown) => void,
+  error: unknown,
+  disposeScope: DisposeScope<Scope>,
+  onDisposeError: DisposeErrorHandler,
+  hadSlot?: boolean,
+  previous?: Scope
+): void {
+  const disposing = disposeAfterSetupFailure(
+    scope, req, res, disposeScope, onDisposeError, hadSlot, previous
+  )
+  if (isPromiseLike(disposing)) {
+    void trackSlotWork(req, disposing).then(() => forwardError(next, error))
+  } else {
+    forwardError(next, error)
+  }
 }
 
 /*
@@ -294,27 +323,22 @@ function activate<Scope extends InferdiScope>(
   next: (error?: unknown) => void,
   disposeScope: DisposeScope<Scope>,
   autoDispose: AutoDispose,
-  onDisposeError: DisposeErrorHandler
+  onDisposeError: DisposeErrorHandler,
+  hadSlot: boolean,
+  previous: Scope | undefined
 ): void {
   /*
    * Manual ownership over a live connection is the cheap fast path: no
    * completion listeners and no cleanup closures
    */
-  if (autoDispose === false && !res.destroyed) {
+  if (autoDispose === false && !res.destroyed && !res.writableFinished) {
     next()
     return
   }
 
   let disposed = false
 
-  const runCleanup = async (force: boolean): Promise<void> => {
-    if (disposed) return
-    disposed = true
-
-    // Other InferDI middleware instances must still observe request-wide ownership
-    const skipped = skippedRequests.has(req)
-    if (!force && skipped) return
-
+  const cleanupWithPolicy = async (force: boolean): Promise<void> => {
     const errors: unknown[] = []
     let shouldDispose = force || autoDispose !== false
 
@@ -357,13 +381,52 @@ function activate<Scope extends InferdiScope>(
   }
 
   const fire = (force: boolean): void => {
-    void runCleanup(force).then(
-      undefined,
-      /* v8 ignore next 3 -- runCleanup sinks its own errors; final bug guard */
-      (error) => {
-        logCleanupErrors([error])
+    if (disposed) return
+    disposed = true
+
+    // Keep the flag available to any other InferDI middleware on this request.
+    if (!force && skippedRequests.has(req)) return
+
+    if (!force && autoDispose === false) return
+    if (disposeScope === disposeDefaultScope &&
+        typeof autoDispose !== 'function' && onDisposeError === undefined) {
+      // The container's default disposer takes no request slot.
+      void cleanup(force)
+      return
+    }
+
+    if (req.di === scope && !pendingSlotWork.has(req)) {
+      const result = cleanup(force)
+      if (isPromiseLike(result)) void trackSlotWork(req, result)
+      return
+    }
+
+    void inRequestSlot(req, () => {
+      // Only a shadowed slot needs swapping. Hold it until every hook settles.
+      const visible = req.di
+      if (visible === scope) return cleanup(force)
+      const hadSlot = Object.hasOwn(req, 'di')
+      req.di = scope
+      const restoreVisible = () => restoreSlot(req, hadSlot, visible)
+      const result = cleanup(force)
+      if (isPromiseLike(result)) return Promise.resolve(result).finally(restoreVisible)
+      restoreVisible()
+    })
+  }
+
+  function cleanup(force: boolean): void | PromiseLike<void> {
+    if (typeof autoDispose === 'function' || onDisposeError !== undefined) {
+      return cleanupWithPolicy(force)
+    }
+
+    try {
+      const disposing = disposeScope(scope, req, res)
+      if (isPromiseLike(disposing)) {
+        return disposing.then(undefined, (error) => logCleanupErrors([error]))
       }
-    )
+    } catch (error) {
+      logCleanupErrors([error])
+    }
   }
 
   const onComplete = () => {
@@ -377,8 +440,8 @@ function activate<Scope extends InferdiScope>(
    * ownership over a dead connection): force a cleanup and never call next() —
    * the request will not complete normally
    */
-  if (res.destroyed) {
-    fire(true)
+  if (res.writableFinished || res.destroyed) {
+    fire(!res.writableFinished)
     return
   }
 
@@ -393,23 +456,15 @@ function activate<Scope extends InferdiScope>(
      */
     res.removeListener('finish', onComplete)
     res.removeListener('close', onComplete)
-    handleOwnedScopeFailure(
-      scope,
-      req,
-      res,
-      error,
-      disposeScope,
-      onDisposeError,
-      next
-    )
+    forwardOwnedFailure(scope, req, res, next, error, disposeScope, onDisposeError, hadSlot, previous)
     return
   }
 
-  // The connection may have been destroyed while the listeners were attaching
-  if (res.destroyed) {
+  // A custom response may finish or close as the listeners attach.
+  if (res.writableFinished || res.destroyed) {
     res.removeListener('finish', onComplete)
     res.removeListener('close', onComplete)
-    fire(true)
+    fire(!res.writableFinished)
     return
   }
 
@@ -432,72 +487,58 @@ function runExposeScope<Scope extends InferdiScope>(
   autoDispose: AutoDispose,
   onDisposeError: DisposeErrorHandler
 ): void {
+  const pending = pendingSlotWork.get(req)
+  if (pending !== undefined) {
+    // Cleanup already borrowed the slot. Read the previous value after it
+    // restores the slot, since setup may now race an observed response close.
+    const resume = () => runExposeScope(
+      scope, req, res, next, setupScope, disposeScope, autoDispose, onDisposeError
+    )
+    void pending.then(resume, resume)
+    return
+  }
+
   const typedReq = req as RequestWithDi<Scope>
+  const hadSlot = Object.hasOwn(typedReq, 'di')
+  const previous = typedReq.di
 
   try {
     typedReq.di = scope
   } catch (error) {
-    handleOwnedScopeFailure(
-      scope,
-      typedReq,
-      res,
-      error,
-      disposeScope,
-      onDisposeError,
-      next
-    )
+    forwardOwnedFailure(scope, typedReq, res, next, error, disposeScope, onDisposeError)
     return
   }
 
   if (setupScope !== undefined) {
+    let result: MaybePromise<void>
     try {
-      const setupResult = setupScope(scope, req, res)
-      if (isPromiseLike(setupResult)) {
-        void Promise.resolve(setupResult).then(
-          () => activate(
-            scope,
-            typedReq,
-            res,
-            next,
-            disposeScope,
-            autoDispose,
-            onDisposeError
-          ),
-          (error) => handleOwnedScopeFailure(
-            scope,
-            typedReq,
-            res,
-            error,
-            disposeScope,
-            onDisposeError,
-            next
-          )
-        )
-        return
-      }
+      result = setupScope(scope, req, res)
     } catch (error) {
-      handleOwnedScopeFailure(
-        scope,
-        typedReq,
-        res,
-        error,
-        disposeScope,
-        onDisposeError,
-        next
+      forwardOwnedFailure(
+        scope, typedReq, res, next, error, disposeScope, onDisposeError, hadSlot, previous
+      )
+      return
+    }
+
+    if (isPromiseLike(result)) {
+      const setup = result.then(undefined, (error) => {
+        const disposing = disposeAfterSetupFailure(
+          scope, typedReq, res, disposeScope, onDisposeError, hadSlot, previous
+        )
+        if (isPromiseLike(disposing)) return disposing.then(() => { throw error })
+        throw error
+      })
+      void trackSlotWork(req, setup).then(
+        () => activate(
+          scope, typedReq, res, next, disposeScope, autoDispose, onDisposeError, hadSlot, previous
+        ),
+        (error) => forwardError(next, error)
       )
       return
     }
   }
 
-  activate(
-    scope,
-    typedReq,
-    res,
-    next,
-    disposeScope,
-    autoDispose,
-    onDisposeError
-  )
+  activate(scope, typedReq, res, next, disposeScope, autoDispose, onDisposeError, hadSlot, previous)
 }
 
 /**
@@ -529,35 +570,9 @@ export function inferdiExpress<
   const root = options.container
   const createScope = options.createScope
   const setupScope = options.setupScope
-  const disposeScope =
-    options.disposeScope ??
-    ((scope: Scope) => scope.dispose())
+  const disposeScope = options.disposeScope ?? disposeDefaultScope
   const autoDispose = options.autoDispose
   const onDisposeError = options.onDisposeError
-
-  if (createScope === undefined && setupScope === undefined) {
-    return function inferdiExpressMiddleware(req, res, next) {
-      let scope: Scope
-
-      try {
-        scope = root.createScope() as Scope
-      } catch (error) {
-        next(error)
-        return
-      }
-
-      runExposeScope(
-        scope,
-        req,
-        res,
-        next,
-        undefined,
-        disposeScope,
-        autoDispose,
-        onDisposeError
-      )
-    }
-  }
 
   return function inferdiExpressMiddleware(req, res, next) {
     if (createScope === undefined) {
@@ -566,7 +581,7 @@ export function inferdiExpress<
       try {
         scope = root.createScope() as Scope
       } catch (error) {
-        next(error)
+        forwardError(next, error)
         return
       }
 
@@ -588,7 +603,7 @@ export function inferdiExpress<
     try {
       scopeResult = createScope(root, req, res)
     } catch (error) {
-      next(error)
+      forwardError(next, error)
       return
     }
 
@@ -604,7 +619,7 @@ export function inferdiExpress<
           autoDispose,
           onDisposeError
         ),
-        next
+        (error) => forwardError(next, error)
       )
       return
     }

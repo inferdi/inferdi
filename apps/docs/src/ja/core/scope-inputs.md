@@ -160,11 +160,10 @@ function resolveAny<
 
 ## 入力の契約
 
-- 宣言には有限かつ必須の string または symbol キーを使います。optional キー、数値キー、`__proto__`、広い index signature、キー集合が異なる union は拒否されます。
+- 宣言には有限かつ必須の string または symbol キーを使います。optional キー、数値キー、テンプレートリテラルパターン（例 ``req-${string}``）を含む index signature、キー集合が異なる union は拒否されます。
 - 値が `undefined` の必須プロパティも提供済みとして扱われます。InferDI は truthiness ではなくプロパティの存在を確認します。
 - `createScope(inputs)` は enumerable な own string/symbol プロパティを shallow copy します。コピー時に getter と Proxy trap が実行されるため、通常のデータオブジェクトを渡してください。
-- 入力 schema は TypeScript にだけ存在します。JavaScript、`any`、型 assertion を使うと、未知のキーの追加や子コンテナのキャッシュ内の登録を上書きできます。
-- `{fast: true}` でも入力を段階的に追加できますが、グラフは固定に保ちます。最初の `.get()` または `.createScope()` より前に登録を終えてください。
+- `createScope(inputs)` はモジュールのコールバックの外で呼び出します。渡す値はグラフのすべての分岐で有効で、渡すキーはどの分岐でも未提供である必要があります。別のビルダー参照経由で追加したものも含め、すでに見えている登録と同じキーを渡すと、実行時エラーになります。入力スキーマは TypeScript 上にのみ存在します。JavaScript、`any`、型アサーションを使うと、未知のキーや不正な値を渡せます。
 
 所有権の規則は[スコープとリソース破棄](./scopes)、スコープ入力へ依存する async サービスは[非同期依存関係](./async-dependencies)を参照してください。
 

@@ -1,0 +1,8 @@
+{
+  "extends": "./tsconfig.test.json",
+  "compilerOptions": {
+    "module": "NodeNext",
+    "moduleResolution": "NodeNext"
+  },
+  "include": ["__tests__/fixtures/consumer.mts", "__tests__/fixtures/consumer.cts"]
+}

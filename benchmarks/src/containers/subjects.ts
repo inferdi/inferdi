@@ -8,8 +8,8 @@ import { SUBJECT_NAMES } from './subject-names.js'
 import type { Subject } from './types.js'
 
 export const subjects: readonly Subject[] = [
-  { name: SUBJECT_NAMES.inferdiFast, build: () => inferdi.buildRoot(true) },
-  { name: SUBJECT_NAMES.inferdiDefault, build: () => inferdi.buildRoot(false) },
+  { name: SUBJECT_NAMES.inferdiProduction, build: () => inferdi.buildRoot(false) },
+  { name: SUBJECT_NAMES.inferdiDevelopment, build: () => inferdi.buildRoot(true) },
   { name: SUBJECT_NAMES.inversify, build: inversify.buildRoot },
   { name: SUBJECT_NAMES.awilixProxy, build: awilix.buildRootProxy },
   { name: SUBJECT_NAMES.awilixClassic, build: awilix.buildRootClassic },

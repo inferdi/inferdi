@@ -1,6 +1,10 @@
+---
+description: "安装 InferDI，解析第一个带类型的服务，添加请求作用域，并配置开发和生产运行时。"
+---
+
 # 快速开始
 
-先用两个普通类和一条显式组合链搭出最小图。理解基础图之后，再加入请求作用域。
+创建一个用户目录，按键获取它，再为每个请求提供独立的上下文。
 
 ## 安装
 
@@ -20,53 +24,51 @@ yarn add @inferdi/inferdi
 
 :::
 
+请使用 TypeScript 5.2 或更新版本。Bun 和 Deno 的命令见[安装](./installation)。
+
 ## 构建依赖图
 
-<<< ../../../snippets/quick-start-sync.ts
+在 `quick-start-sync.ts` 中注册姓名映射，并在依赖元组中指定它的键。InferDI 会把这张映射传给 `UserDirectory` 的构造函数。
 
-`UserService` 不导入 InferDI。组合代码选择 `Logger`，为两个注册命名，并写明构造函数参数顺序。返回的 `root` 类型已经包含这两个服务。
+<<< ../../../snippets/quick-start-sync.ts#graph
 
-如果修改构造函数却没有更新依赖图，错误会出现在应用组装处：
+## 获取带类型的服务 {#解析服务}
+
+把以下代码加到同一个文件。TypeScript 根据键 `'users'` 推断出 `UserDirectory` 类型。用你的 TypeScript 工具链运行文件，调用会打印 `Ada`。
+
+<<< ../../../snippets/quick-start-sync.ts#resolve
+
+试着把注册时的依赖元组改成 `['userName']`。依赖图里的键是 `'userNames'`，因此编辑器或 `tsc` 会在注册处报错。
 
 ```ts twoslash
-// @errors: 2345
+// @errors: 2554
 import { Container } from '@inferdi/inferdi'
 
-class Logger {
-  info(message: string) {}
-}
-
-class UserService {
-  constructor(readonly logger: Logger, readonly region: string) {}
+class UserDirectory {
+  constructor(private readonly names: ReadonlyMap<string, string>) {}
 }
 
 new Container()
-  .registerClass('logger', Logger, [])
-  .registerClass('users', UserService, ['logger']) // [!code error]
+  .registerValue('userNames', new Map([['u1', 'Ada']]))
+  .registerClass('users', UserDirectory, ['userName']) // [!code error]
 ```
 
-这就是图类型状态的实际作用：注册逐步细化容器类型，后续操作必须符合已经声明的图。
+继续之前，把元组改回 `['userNames']`。
 
-## 解析服务
+## 共享目录，隔离请求 {#选择生命周期}
 
-`root.get('users')` 同步返回 `UserService`。默认生命周期是 `singleton`，因此重复调用会取得缓存实例。
+让 `'users'` 使用默认的 `singleton` 生命周期。即使从子作用域读取，也会复用同一个目录。请求 ID 随请求变化，把它声明为作用域输入，再用 `scoped` 让每个请求作用域拥有自己的 `RequestUsers` 实例。
 
-请求数据需要更短的边界。先声明作用域输入，再在创建子作用域时传入：
+将以下代码保存为 `quick-start-scope.ts`，放在第一个文件旁边。
 
 <<< ../../../snippets/quick-start-scope.ts
 
-即使请求处理抛错，`finally` 也会关闭子作用域。`scope.dispose()` 释放作用域拥有的 `RequestLog`；传入的 `request` 仍由应用管理。如果 TypeScript 工具链支持 Explicit Resource Management，也可以改用 `await using` 完成同样的清理。
+`await handle('req-1', 'u1')` 返回 `{ requestId: 'req-1', name: 'Ada' }`。即使请求处理抛出异常，`finally` 也会关闭子作用域。返回的数据在作用域关闭后仍可使用。共享目录归根容器所有，应用关闭时再关闭根容器。如果每次解析都需要新实例，就使用 `transient`。[作用域输入](../core/scope-inputs) · [作用域与资源释放](../core/scopes)
 
-## 选择生命周期
+## 启用开发诊断
 
-| 生命周期 | 实例策略 | 缓存所有者 | 释放责任 |
-|---|---|---|---|
-| `singleton` | 每个注册所有者创建一次 | 根容器或注册所有者 | 该容器 |
-| `scoped` | 每个解析作用域创建一次 | 子作用域 | 该作用域 |
-| `transient` | 每次解析都创建 | 无 | 调用方 |
+使用 npm 包和本例中的根入口时，运行 `node --conditions=development dist/main.js` 即可开启诊断。关于如何验证依赖图并为部署选择生产版，参见[开发版与生产版](./runtime-selection)。
 
-通过 `registerValue`、`.override()` 或作用域输入提供的值也由应用持有。单例不能直接依赖作用域级或瞬态服务；InferDI 会在类型中拒绝这条声明关系，并在默认运行时契约中再次检查。
+## 接入你的应用 {#下一步}
 
-## 下一步
-
-[为什么选择 InferDI](./why-inferdi)解释设计取舍，[类型安全](../core/type-safety)列出完整的图检查。[作用域与资源释放](../core/scopes)讲清所有权，[框架适配器](../adapters/)则把作用域接入应用生命周期。
+在[组合根](./composition-root)中分离服务定义和组装，或用[框架适配器](../adapters/)接入带类型的作用域。[为什么选择 InferDI](./why-inferdi)介绍了这套工作流程背后的架构。

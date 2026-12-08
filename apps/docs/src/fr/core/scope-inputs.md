@@ -160,11 +160,10 @@ function resolveAny<
 
 ## Contrat des entrées
 
-- Les déclarations exigent un ensemble fini de clés obligatoires, chaînes ou symboles. Les clés facultatives ou numériques, `__proto__`, les signatures d’index larges et les unions d’ensembles de clés différents sont refusés.
+- Les déclarations exigent un ensemble fini de clés obligatoires, chaînes ou symboles. Les clés facultatives ou numériques, les signatures d’index, y compris les motifs de littéraux de gabarit comme ``req-${string}`` et les unions d’ensembles de clés différents sont refusés.
 - Une propriété obligatoire présente avec la valeur `undefined` est considérée comme fournie. InferDI vérifie sa présence, pas sa valeur de vérité.
 - `createScope(inputs)` copie superficiellement les propriétés propres énumérables, chaînes et symboles. Les getters et pièges de proxy s’exécutent pendant cette copie : passe un simple objet de données.
-- Le schéma des entrées n’existe que dans TypeScript. JavaScript, `any` ou une assertion peuvent ajouter des clés inconnues ou masquer un enregistrement dans le cache enfant.
-- `{fast: true}` permet l’affinement des entrées mais conserve sa règle de graphe fixe : termine les enregistrements avant le premier `.get()` ou `.createScope()`.
+- Appelle `createScope(inputs)` en dehors des callbacks de modules. Les valeurs doivent convenir à toutes les branches possibles du graphe et chaque clé fournie doit manquer dans chacune d’elles. En développement, une entrée est refusée si sa clé possède déjà un enregistrement visible, même ajouté via une autre référence au conteneur. Le schéma existe uniquement dans TypeScript. JavaScript, `any` et les assertions de type permettent toujours de fournir des clés inconnues ou des valeurs incorrectes.
 
 Voir [Scopes et libération](./scopes) pour la responsabilité des ressources et [Dépendances asynchrones](./async-dependencies) pour les services asynchrones utilisant des entrées de scope.
 

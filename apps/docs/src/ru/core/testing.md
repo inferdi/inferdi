@@ -34,6 +34,8 @@ expect(messages).toEqual(['find 42'])
 Используйте `.override()`, когда тестам нужно заменить существующую регистрацию на мок.
 
 ```ts
+import { Container } from '@inferdi/inferdi/testing'
+
 function buildContainer() {
   return new Container()
     .registerClass('logger', ConsoleLogger, [])
@@ -46,7 +48,18 @@ const c = buildContainer()
   .override('db', mockDb)
 ```
 
-Значение подмены должно быть совместимо с исходным зарегистрированным типом. Отсутствующие ключи и несовместимые моки дают ошибки TypeScript.
+Значение подмены должно подходить типу зарегистрированного сервиса для каждого возможного ключа. Если сервисам нужны разные значения, сузьте тип ключа перед вызовом `.override()`.
+
+```ts
+const app = new Container()
+  .registerFactory('port', (): number => 80)
+  .registerFactory('host', (): string => 'localhost')
+
+function replace(key: 'port' | 'host') {
+  if (key === 'port') return app.override(key, 8080)
+  return app.override(key, 'test')
+}
+```
 
 ## Типизированные провайдеры {#типизированные-providers}
 
@@ -70,10 +83,10 @@ const providers: TestProviders = {
 
 ```ts
 const logger = c.get('logger')
-c.override('logger', mockLogger)
+c.override('logger', mockLogger) // LATE_OVERRIDE
 ```
 
-Вторая строка выбросит ошибку: singleton уже находится в локальном кэше контейнера. Проверка опирается только на этот кэш, поэтому также замечает scoped-значения текущего скоупа, `registerValue` и повторную подмену. При `fast: false` transient-значения и значения предка, полученные через дочерний контейнер, локально не кэшируются, и проверка их не видит. Скоупы в fast-режиме могут кэшировать singleton-значения предка у себя; менять граф после активации в этом режиме нельзя. Уже выданный transient остаётся у вызывающего кода, а следующие вызовы возвращают мок. Поэтому выполняйте все подмены до первого получения сервисов, даже если проверка не запрещает более позднюю замену. Иначе разные части приложения будут использовать разные реализации.
+Development отклоняет подмену сервиса, который создаётся или уже закэширован. Подмена также может быть отклонена, если закэшированный потребитель уже прочитал зависимость, даже transient. Некоторые завершённые чтения не оставляют следа, по которому можно заблокировать подмену. Если тесту нужна другая зависимость, соберите новый граф или скоуп.
 
 ## Владение
 
@@ -88,3 +101,36 @@ const scope = root.createScope().override('db', mockDb)
 ```
 
 Корневой контейнер и соседние скоупы не меняются. Подмены на уровне родителя видны через обычный поиск в родительском контейнере.
+
+## Выбор реализации
+
+Пример проверки графа и сборки есть в руководстве [Development и production](../guide/runtime-selection).
+
+Если приложение само вызывает `new Container()`, запустите Vitest с `NODE_OPTIONS=--conditions=development`. Проверьте конструктор созданного объекта, затем уточните его тип и выполните подмену.
+
+```ts
+import { Container, type ModuleContainer, type Spec } from '@inferdi/inferdi'
+import { Container as Testing } from '@inferdi/inferdi/testing'
+
+type Config = { port: Spec<number> }
+type Address = { address: Spec<string> }
+
+const services = (c: ModuleContainer<Config>) =>
+  c.registerFactory('address', (r) => `:${r.get('port')}`)
+
+const fixture = new Testing()
+  .registerFactory('port', () => 80)
+  .use(services)
+  .override('port', 81)
+fixture.get('address') // ':81'
+
+function buildApp() {
+  return new Container().registerFactory('port', () => 80).use(services)
+}
+
+const app = buildApp()
+if (app.constructor !== Testing) throw new Error('Run with --conditions=development')
+const appFixture = app as Testing<Config & Address>
+appFixture.override('port', 82)
+appFixture.get('address') // ':82'
+```

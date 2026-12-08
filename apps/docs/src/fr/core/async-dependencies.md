@@ -133,9 +133,9 @@ try {
 
 `await using`, `dispose()` et `Symbol.asyncDispose` prennent en charge les ressources asynchrones possédées. Un `using` synchrone ne peut pas déballer une promesse en cache et signale cet usage incorrect.
 
-Avant de lever cette erreur, la libération synchrone attache un observateur de rejet à une promesse native en cache. Un rejet ultérieur ne déclenche donc pas `unhandledRejection`. Cela n’attend pas la promesse et n’assimile pas un thenable personnalisé.
+Pendant la libération synchrone, InferDI observe si possible le rejet des promesses natives en cache et de celles renvoyées par un appel de libération déjà effectué. Les objets thenable personnalisés ne sont pas démarrés.
 
-Une initialisation singleton ou scoped rejetée reste en cache sans nouvelle tentative automatique. L’application doit reconstruire la racine ou ouvrir un autre scope pour réessayer. Si une dépendance ultérieure échoue pendant la vérification préalable, les initialisations déjà démarrées conservent leur cache et leur responsabilité.
+Une initialisation singleton ou scoped rejetée reste en cache sans nouvelle tentative automatique. L’application doit reconstruire la racine ou ouvrir un autre scope pour réessayer. Si une dépendance ultérieure échoue pendant la vérification préalable, les initialisations déjà démarrées conservent leur cache et leur responsabilité. InferDI observe si possible les rejets des initialisations de classes et de fabriques déjà lues. Les promesses fournies via `registerValue()`, les entrées de scope ou `.override()` restent à la charge de l’appelant.
 
 L’échec d’une dépendance peut se propager à plusieurs promesses d’initialisation en cache. La libération asynchrone ne signale qu’une fois un même objet `Error`. Des objets distincts restent des causes distinctes dans `AggregateError`, même s’ils ont le même message.
 
@@ -160,7 +160,9 @@ Au premier niveau, `getAsync('dbPromise')` suit la sémantique JavaScript de `aw
 
 ## Limites dynamiques
 
-- Passe des tuples de dépendances readonly à `registerAsyncFactory` et à `registerClass` si le tuple peut sélectionner une clé asynchrone. InferDI classe les positions asynchrones une fois et conserve la référence du tuple. Les littéraux en ligne sont inférés comme tuples readonly.
+- Si une position optionnelle, un reste variadique ou une union de tuples permet des chemins synchrones et asynchrones, résous la classe avec `getAsync()`. Son compagnon a le type `Lazy<Class> | AsyncLazy<Class>`. La classe est toujours asynchrone si chaque variante du tuple possède une position requise qui sélectionne toujours une clé asynchrone.
+- Chaque dépendance positionnelle présente doit être une clé de type string ou symbol. Si `exactOptionalPropertyTypes` est désactivé, représente les omissions par une union de longueurs de tuples, par exemple `readonly [] | readonly ["db"]`.
+- Passe des tuples de dépendances readonly à `registerAsyncFactory` et à `registerClass` si le tuple peut sélectionner une clé asynchrone. InferDI mémorise l’ordre des clés de dépendance lors de l’enregistrement. Les littéraux en ligne sont inférés comme tuples readonly.
 - Les cycles déclaratifs et violations de durée de vie à froid échouent pendant la vérification synchrone préalable. Les appels via un conteneur capturé après une frontière de promesse créent des relations dynamiques hors de cette analyse.
 - `AsyncLazy<T>` diffère la résolution sans ajouter de nouvelle tentative, d’annulation ni de rollback.
 - Une initialisation transient asynchrone déjà lancée peut continuer sans moyen de libération si une dépendance ultérieure échoue pendant la vérification préalable.
@@ -189,3 +191,4 @@ const database = await container.getAsync('database')
 //    ^?
 ```
 
+Le résolveur d’une fabrique munie d’un tuple vérifie les lectures d’après son propre enregistrement, y compris après `await`. Une lecture via un conteneur capturé séparément reste vérifiable en tant qu’opération DI. Le développement ne peut pas toujours identifier l’initialisation asynchrone qui l’a demandée.

@@ -2,6 +2,26 @@
 
 InferDI records breaking changes by major version. The source of truth remains [`packages/inferdi/MIGRATION.md`](https://github.com/inferdi/inferdi/blob/main/packages/inferdi/MIGRATION.md), but the current migration path is summarized here.
 
+## Migration to 7.0
+
+Remove the constructor options and imports of `ContainerOptions`. Replace test imports that need `.override()` with `@inferdi/inferdi/testing`. Both runtimes keep live parent chains, so a free key can be added after a child exists.
+
+For an example and build verification, see [Development and Production](../guide/runtime-selection).
+
+On npm, `@inferdi/inferdi` selects development when the loader enables the `development` condition and production otherwise. The root declarations expose the application API in either case. JSR uses production at the root.
+
+Upgrade all installed `@inferdi/*` packages from 6.1.1 to 7.0.0 together.
+
+- `.override()` checks the replacement against the service type for every possible key. Narrow dynamic keys before choosing a service-specific replacement. For a wrapper that forwards a union of key/value tuples, narrow the tuple by its first element. [Testing and overrides](../core/testing)
+- Apply test overrides and supply scope inputs on the fully typed graph outside `.use()` callbacks. Use finite literal or unique-symbol input keys. When branches register different service types for the same key, apply the test override on the concrete branch.
+- A registration with a union, broad, or pattern key reserves its candidates. Use a fixed key to select an implementation. For a finite choice of names, narrow before registering and return a reader from the selected branch. Move arbitrary names into an application-owned registry. Declare a named module’s candidates in the third `Module` type parameter. [API](./api)
+- `.has()` returns a boolean. Compare dynamic keys with known keys before `.get()` or `.getAsync()`. All branches passed to `.use()` must produce the same new keys.
+- `new Container()` starts with an empty graph. Use registration methods to build the graph and `Container<Graph>` to describe a container that has already been built. Every present positional dependency must be a string or symbol key. With `exactOptionalPropertyTypes` disabled, use a union of lengths such as `readonly [] | readonly ["db"]` for omitted dependencies.
+- Replace `.use<OutputMap>(fn)` with `.use(fn)` or `.use<typeof fn>(fn)`. The explicit `.use<Requirements, Provides, PossibleKeys>(fn)` form still works. Register through the `ModuleContainer` view and return that same view synchronously. Development reports `MODULE_RESULT` if the callback returns a different object. Registrations already made on the underlying container stay in place. A callback can require only properties available on `ModuleContainer`. [Modules](../core/modules)
+- `Spec` now denotes a synchronous graph entry. Use `Spec` or add `readonly async: false` to a hand-written synchronous entry. Keep `AsyncSpec` for declarative async entries and use `getAsync()` for mixed keys.
+- Replace `AppDI.createScope()` with `inferdiReactScope(AppDI, {createScope: (parent) => parent.createScope()})` from `@inferdi/react/scopes`. If you used `setupScope` for async initialization, move that work to declarative async services under Suspense. If consumers must wait for preparation, create, prepare, and dispose of the scope in application code and pass it to `Provider` once ready. Replace `disposeScope` with the container’s disposal protocols or manage disposal yourself. The optional `onDisposeError` callback must return `undefined` synchronously.
+- Hono and Koa setup hooks see the newly exposed scope. Both adapters reject an incompatible slot type when it is supplied to the adapter. A slot declared only on the application is checked at runtime. Move the InferDI scope to a separate key such as `requestScope` to preserve upstream `di`.
+
 ## Migration to 6.0
 
 This summary assumes an upgrade from stable `5.0.7`. Upgrade every installed
@@ -12,6 +32,7 @@ This summary assumes an upgrade from stable `5.0.7`. Upgrade every installed
 - Stable v5 had no deps-aware `registerFactory` overload. V6 adds `registerFactory(key, factory, deps, ...)`; only users of the v6 prerelease form `registerFactory(key, deps, factory, ...)` must reorder arguments. A sync factory companion requires an explicit lifetime, including `'singleton'`.
 - Replace v5 `{strict: false}` with `{fast: true}` and `{strict: true}` with the default or `{fast: false}`. The boolean polarity is reversed. The prerelease `mode` option was removed.
 - Named `Module<TRequirements, TProvides>` accepts actual graphs with extra registrations, preserves them, checks exact requirements, and rejects output collisions. `new Container(parent)` is no longer public; use `createScope()`.
+- For an explicitly typed callback, change the parameter from `Container<Requirements>` to `ModuleContainer<Requirements>`, or annotate the function with `Module<Requirements, Provides>`.
 - Registration now rejects any key type that may overlap an existing primary or lazy key. Narrow broad or union keys to a fresh member, or use `.override()` for intentional replacement.
 - V6 adds type-only scope inputs through `declareScopeInputs<Inputs>()` and `createScope(inputs)`. Existing zero-argument scopes keep their v5 behavior.
 - V6 adds `registerAsyncFactory`, `AsyncSpec`, and `getAsync()` for declarative async dependencies. Promise-valued `registerFactory` remains a synchronous graph service and still resolves through `get()`.
@@ -205,7 +226,8 @@ All published InferDI packages share the same version:
 - [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)
 - [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)
 - [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express)
-- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)
+- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) (Elysia `^1.4.20`)
+- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `2.0.0-rc.7`)
 - [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)
 
 When upgrading adapters, keep the adapter package and [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) on matching major versions.
@@ -215,7 +237,7 @@ When upgrading adapters, keep the adapter package and [`@inferdi/inferdi`](https
 1. Read the migration notes for every major version crossed.
 2. Upgrade [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) and all installed adapters together.
 3. Run type tests or `tsc --noEmit` to catch graph-shape changes.
-4. Run runtime tests with the default checked contract.
+4. Run lifecycle tests with the development runtime, then verify the same valid graph with production selected.
 5. Review request-scope ownership if you use `skipInferdiDispose`, `autoDispose: false`, or custom `disposeScope`.
 
 ## Stable Boundaries

@@ -24,7 +24,10 @@ app.use(inferdiKoa({
       requestId: crypto.randomUUID(),
       ip: ctx.ip,
       userId: ctx.get('x-user-id') || undefined
-    })
+    }),
+  setupScope: (_scope, ctx) => {
+    ctx.set('x-request-id', ctx.state.di.get('request').requestId)
+  }
 }))
 app.use(async (ctx) => {
   const id = ctx.path.split('/').pop() ?? ''

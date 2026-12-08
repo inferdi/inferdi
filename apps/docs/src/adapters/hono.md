@@ -5,10 +5,11 @@
 ## Install
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono
+pnpm add @inferdi/inferdi @inferdi/hono hono@^4
 ```
 
 ```ts
+import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { Container } from '@inferdi/inferdi'
 import { inferdiHono, type InferdiHonoScopeEnv } from '@inferdi/hono'
@@ -19,7 +20,7 @@ import { inferdiHono, type InferdiHonoScopeEnv } from '@inferdi/hono'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
 }
 
 class Users {
@@ -43,7 +44,7 @@ const app = new Hono<AppEnv>()
 app.use('*', inferdiHono({
   container: root,
   createScope: (_root, c) => openRequestScope(
-    crypto.randomUUID(),
+    randomUUID(),
     c.req.header('x-user-id')
   )
 }))
@@ -57,23 +58,33 @@ app.get('/users/:id', async (c) => {
 
 ## Custom Key
 
+Use `requestScope` when upstream middleware already uses `di`. Both values keep their own types in the handler.
+
 ```ts
-type AppEnv = InferdiHonoScopeEnv<RequestScope, 'container'>
+type AppEnv =
+  & {Variables: {di: string}}
+  & InferdiHonoScopeEnv<RequestScope, 'requestScope'>
 
 const app = new Hono<AppEnv>()
-app.use('*', inferdiHono({
-  container: root,
-  key: 'container',
-  createScope: (_root, c) => openRequestScope(
-    crypto.randomUUID(),
-    c.req.header('x-user-id')
-  )
-}))
-
-app.get('/users/:id', async (c) => {
-  return c.json(await c.var.container.get('users').profile(c.req.param('id')))
-})
+  .use(async (c, next) => {
+    c.set('di', 'upstream')
+    await next()
+  })
+  .use(inferdiHono({
+    container: root,
+    key: 'requestScope',
+    createScope: (_root, c) => openRequestScope(
+      randomUUID(),
+      c.req.header('x-user-id')
+    )
+  }))
+  .get('/users/:id', async (c) => c.json({
+    source: c.var.di.toUpperCase(),
+    user: await c.var.requestScope.get('users').profile(c.req.param('id'))
+  }))
 ```
+
+The adapter checks the selected key before creating a scope and again before exposing it. It accepts `undefined` or a value with a callable `dispose()`. Any other value produces a key-specific error and stays in place. If a factory has already created a scope, the adapter disposes it through the exposure-failure path before reporting the collision. For that cleanup, use the `scope` argument to `disposeScope`. The context still holds the upstream value.
 
 The adapter does not globally augment Hono's `ContextVariableMap`, so missing middleware remains visible to TypeScript.
 
@@ -88,6 +99,8 @@ The adapter does not globally augment Hono's `ContextVariableMap`, so missing mi
 | `disposeScope`   | `scope.dispose()`    | Custom disposal.                                   |
 | `autoDispose`    | `true`               | `false` or predicate `false` transfers ownership.  |
 | `onDisposeError` | `console.error`      | Cleanup failure sink.                              |
+
+`InferdiHonoOptions<typeof root>` defaults to the Hono `Env` and the `di` key. In `createScope`, the context still has its upstream variables. In `setupScope`, `c.var[key]` is the newly exposed scope. Use a different key if your upstream Hono environment already declares an incompatible type for that slot.
 
 ## Streaming
 
@@ -115,4 +128,6 @@ app.get('/events', (c) => {
 })
 ```
 
-`skipInferdiDispose` suppresses cleanup only for a successful response. Error paths still dispose.
+A route error the adapter observes overrides a skip, while `autoDispose` still applies. A skip covers every InferDI middleware instance on the same Hono context. Dispose each retained scope at your own completion boundary.
+
+A single literal key gives a required slot. With a union, broad string or template-pattern key, check the optional slot before use. Node.js 16.9 or later requires a host that supplies Fetch APIs. If you use `@hono/node-server`, follow that package’s Node.js requirements.

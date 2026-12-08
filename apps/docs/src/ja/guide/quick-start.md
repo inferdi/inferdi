@@ -1,6 +1,10 @@
+---
+description: "InferDI をインストールし、型付きサービスを解決して、リクエストスコープと開発・本番ランタイムの選択を設定します。"
+---
+
 # クイックスタート
 
-まずは通常のクラス 2 つと、明示的な構成チェーンで小さなグラフを作ります。リクエストスコープは基本を確認してから追加します。
+ユーザー名のディレクトリを作り、キーで取得したあと、リクエストごとのコンテキストを追加します。
 
 ## インストール
 
@@ -20,53 +24,51 @@ yarn add @inferdi/inferdi
 
 :::
 
+TypeScript 5.2 以降を使用してください。Bun と Deno のコマンドは[インストール](./installation)を参照してください。
+
 ## グラフを構築する
 
-<<< ../../../snippets/quick-start-sync.ts
+`quick-start-sync.ts` でユーザー名のマップを登録し、依存タプルにそのキーを指定します。InferDI が `UserDirectory` のコンストラクターにマップを渡します。
 
-`UserService` は InferDI をインポートしません。構成コードが `Logger` を選び、登録に名前を付け、コンストラクター引数の順序を記述します。返された `root` の型には両方のサービスが含まれます。
+<<< ../../../snippets/quick-start-sync.ts#graph
 
-コンストラクターを変更してグラフを更新し忘れると、アプリケーションを組み立てる場所でエラーになります。
+## 型付きサービスを取得する {#サービスを解決する}
+
+同じファイルに次の行を追加します。TypeScript は `'users'` キーから `UserDirectory` 型を推論します。TypeScript の実行環境でファイルを実行すると `Ada` と表示されます。
+
+<<< ../../../snippets/quick-start-sync.ts#resolve
+
+登録の依存タプルを `['userName']` に変えてみてください。グラフにあるキーは `'userNames'` なので、エディターや `tsc` で登録箇所に型エラーが出ます。
 
 ```ts twoslash
-// @errors: 2345
+// @errors: 2554
 import { Container } from '@inferdi/inferdi'
 
-class Logger {
-  info(message: string) {}
-}
-
-class UserService {
-  constructor(readonly logger: Logger, readonly region: string) {}
+class UserDirectory {
+  constructor(private readonly names: ReadonlyMap<string, string>) {}
 }
 
 new Container()
-  .registerClass('logger', Logger, [])
-  .registerClass('users', UserService, ['logger']) // [!code error]
+  .registerValue('userNames', new Map([['u1', 'Ada']]))
+  .registerClass('users', UserDirectory, ['userName']) // [!code error]
 ```
 
-これがグラフ型状態の実際の働きです。登録がコンテナー型を絞り込み、後続の操作は宣言済みグラフに適合しなければなりません。
+次へ進む前に `['userNames']` に戻してください。
 
-## サービスを解決する
+## ディレクトリを共有し、リクエストを分ける {#ライフタイムを選ぶ}
 
-`root.get('users')` は `UserService` を同期的に返します。デフォルトのライフタイムは `singleton` なので、2 回目以降はキャッシュ済みインスタンスを返します。
+`'users'` には既定の `singleton` を使います。子スコープから繰り返し取得しても、同じディレクトリを再利用できます。リクエスト ID はリクエストごとに変わるので、スコープ入力として宣言し、`RequestUsers` を `scoped` にしてリクエストスコープごとに一つのインスタンスを持たせます。
 
-リクエストデータには短い境界が必要です。スコープ入力として宣言し、子スコープを開くときに渡します。
+次のコードを、最初のファイルと同じ場所に `quick-start-scope.ts` として保存します。
 
 <<< ../../../snippets/quick-start-scope.ts
 
-リクエスト処理が失敗しても、`finally` が子スコープを閉じます。`scope.dispose()` はスコープ所有の `RequestLog` を破棄し、渡された `request` はアプリケーション所有のままです。TypeScript ツールチェーンが Explicit Resource Management を扱える場合は、同じ処理を `await using` でも書けます。
+`await handle('req-1', 'u1')` は `{ requestId: 'req-1', name: 'Ada' }` を返します。処理が例外を投げても、`finally` が子スコープを閉じます。戻り値のデータはスコープを閉じたあとも使えます。共有ディレクトリの所有者はルートコンテナーです。アプリケーションの終了時にルートを閉じます。解決のたびにインスタンスを作りたいサービスには `transient` を使います。[スコープ入力](../core/scope-inputs) · [スコープとリソース破棄](../core/scopes)
 
-## ライフタイムを選ぶ
+## 開発時の診断を有効にする
 
-| ライフタイム | インスタンス生成 | キャッシュ所有者 | 破棄する側 |
-|---|---|---|---|
-| `singleton` | 登録所有者ごとに 1 回 | ルートまたは登録所有者 | そのコンテナー |
-| `scoped` | 解決するスコープごとに 1 回 | 子スコープ | そのスコープ |
-| `transient` | 解決のたび | なし | 呼び出し側 |
+npm パッケージとこの例のルートインポートを使う場合は、コンパイルしたコードを `node --conditions=development dist/main.js` で実行すると診断が有効になります。グラフの検証例とデプロイ時の選択手順は、[開発用と本番用のランタイム](./runtime-selection)を参照してください。
 
-`registerValue`、`.override()`、スコープ入力で渡した値もアプリケーション所有です。シングルトンはスコープドまたはトランジェントなサービスへ直接依存できません。InferDI は型で拒否し、デフォルトの実行時契約でも再検査します。
+## アプリケーションに組み込む {#次に読むページ}
 
-## 次に読むページ
-
-[InferDI を選ぶ理由](./why-inferdi)で設計上の判断を確認し、[型安全性](../core/type-safety)でグラフ検査を詳しく見てください。[スコープとリソース破棄](../core/scopes)は所有権を、[フレームワークアダプター](../adapters/)はアプリケーションのライフサイクルとの接続を説明します。
+[構成ルート](./composition-root)でサービス定義と組み立てを分けるか、[フレームワークアダプター](../adapters/)で型付きスコープを組み込めます。設計の背景は [InferDI を選ぶ理由](./why-inferdi)を参照してください。

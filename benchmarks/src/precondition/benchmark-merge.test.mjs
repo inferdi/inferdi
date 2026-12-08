@@ -2,8 +2,8 @@ import { describe, expect, it } from 'vitest'
 import { mergeSubjectResults } from '../../scripts/merge-benchmark-results.mjs'
 import { SUBJECT_NAMES } from '../containers/subject-names.js'
 
-const subjectOrder = [SUBJECT_NAMES.inferdiFast, SUBJECT_NAMES.inferdiDefault]
-const resultOrder = [SUBJECT_NAMES.inferdiDefault, SUBJECT_NAMES.inferdiFast]
+const subjectOrder = [SUBJECT_NAMES.inferdiDevelopment, SUBJECT_NAMES.inferdiProduction]
+const resultOrder = [SUBJECT_NAMES.inferdiProduction, SUBJECT_NAMES.inferdiDevelopment]
 
 function partial(subjectPosition, values) {
   const subject = subjectOrder[subjectPosition]
@@ -60,9 +60,9 @@ describe('subject-isolated benchmark merge', () => {
     expect(merged.timing).toEqual({timeMs: 100, warmupTimeMs: 50})
     expect(merged.scenarios[0].subjectOrder).toEqual(subjectOrder)
     expect(merged.scenarios[0].results.map((result) => result.subject)).toEqual(resultOrder)
-    expect(merged.scenarios[1].subjectOrder).toEqual([SUBJECT_NAMES.inferdiFast])
+    expect(merged.scenarios[1].subjectOrder).toEqual([SUBJECT_NAMES.inferdiDevelopment])
     expect(merged.scenarios[1].results[0]).toMatchObject({
-      subject: SUBJECT_NAMES.inferdiDefault,
+      subject: SUBJECT_NAMES.inferdiProduction,
       supported: false
     })
   })

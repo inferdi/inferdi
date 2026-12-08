@@ -68,10 +68,10 @@ Scoped und transiente Verbraucher dürfen Lazy-Begleiter beliebiger Lebensdauer 
 
 ## Erfasster Scope und Freigabe
 
-Der Wrapper hält den Container fest, der ihn aufgelöst hat. Ein Wrapper aus einem Kind-Scope verwendet diesen weiter, auch wenn später ein anderes Kind entsteht. Nach Freigabe des erfassten Scopes liefert `AsyncLazy.get()` ein abgelehntes Promise.
+Der Lazy-Wrapper verwendet weiterhin den Scope, der ihn aufgelöst hat, auch wenn ein weiterer Scope geöffnet wird. Rufe ihn auf, solange sein Scope und dessen Vorfahren offen sind. Die Entwicklungslaufzeit meldet geschlossene Zweige. `AsyncLazy.get()` gibt die Diagnose als abgelehnte Promise zurück.
 
 Der besitzende Container gibt bereits aufgelöste Singleton- und scoped Ziele frei. Vor dem ersten `.get()` existiert kein Ziel zur Freigabe. Die Freigabe wartet auf bereits gestartete Singleton- oder scoped Initialisierungen. Transiente Ergebnisse bleiben beim Aufrufer.
 
 ## Zirkuläre Abhängigkeiten
 
-InferDI erkennt synchrone Zyklen, einschließlich deklarativer asynchroner Kanten während der Vorprüfung. `Lazy<singleton>` kann eine synchrone Singleton-Kante verzögern. `AsyncLazy` kann eine Kante hinter die Promise-Grenze verschieben, wo die synchrone Zykluserkennung sie nicht mehr verfolgt. Erreicht eine Initialisierung über `AsyncLazy.get()` ihr eigenes ausstehendes Promise, warten beide Seiten unbegrenzt. Trenne gemeinsame Initialisierung ab, ziehe sie vor oder entferne den Zyklus. Siehe [Asynchrone Abhängigkeiten](./async-dependencies).
+Die Entwicklungslaufzeit erkennt synchrone Zyklen in der Vorabauflösung. Eine Lazy-Abhängigkeit verschiebt einen Zugriff. Ein Zyklus ist weiterhin möglich, wenn ein Dienst am Ende auf seine eigene Initialisierung wartet. Beobachtbare Promise-Wartezyklen können gemeldet werden. Indirekte Wartebeziehungen können hängen bleiben. Siehe [Fehler](../reference/errors).

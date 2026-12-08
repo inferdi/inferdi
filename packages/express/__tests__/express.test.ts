@@ -12,7 +12,8 @@ import express, {
   type Response
 } from 'express'
 import {describe, expect, it, vi} from 'vitest'
-import {Container} from '@inferdi/inferdi'
+import {Container as ProductionContainer} from '@inferdi/inferdi/production'
+import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
 import {
   inferdiExpress,
   skipInferdiDispose,
@@ -166,6 +167,243 @@ class TestRoot {
 }
 
 describe('@inferdi/express', () => {
+  describe.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('nested middleware ($runtime)', ({Container}) => {
+    it('keeps each cleanup slot visible across awaits and restores the published scope', async () => {
+      const root = new Container()
+      const release = deferred()
+      const complete = deferred()
+      const events: Array<[string, boolean]> = []
+      const app = express()
+      let inner: ReturnType<typeof root.createScope>
+      let seenRequest: Request
+
+      app.use(inferdiExpress({
+        container: root,
+        async disposeScope(scope, req) {
+          events.push(['outer start', req.di === scope])
+          await release.promise
+          events.push(['outer end', req.di === scope])
+          await scope.dispose()
+        }
+      }))
+      app.use(inferdiExpress({
+        container: root,
+        createScope(container) {
+          inner = container.createScope()
+          return inner
+        },
+        async disposeScope(scope, req) {
+          events.push(['inner', req.di === scope])
+          await scope.dispose()
+          complete.resolve()
+        }
+      }))
+      app.get('/', (req, res) => {
+        seenRequest = req
+        res.send(req.di === inner ? 'inner' : 'wrong')
+      })
+
+      expect(await requestText(app, '/')).toEqual({status: 200, body: 'inner'})
+      expect(events).toEqual([['outer start', true]])
+      release.resolve()
+      await complete.promise
+      await tick()
+      expect(events).toEqual([['outer start', true], ['outer end', true], ['inner', true]])
+      expect(seenRequest!.di).toBe(inner!)
+    })
+
+    it('waits for setup before borrowing its slot on response finish', async () => {
+      const root = new Container()
+      const release = deferred()
+      const complete = deferred()
+      const events: boolean[] = []
+      const app = express()
+        .use(inferdiExpress({
+          container: root,
+          disposeScope(scope, req) {
+            events.push(req.di === scope)
+            scope[Symbol.dispose]()
+          }
+        }))
+        .use(inferdiExpress({
+          container: root,
+          async setupScope(scope, req, res) {
+            res.end('done')
+            await release.promise
+            events.push(req.di === scope)
+          },
+          disposeScope(scope, req) {
+            events.push(req.di === scope)
+            scope[Symbol.dispose]()
+            complete.resolve()
+          }
+        }))
+
+      expect(await requestText(app, '/')).toEqual({status: 200, body: 'done'})
+      expect(events).toEqual([])
+      release.resolve()
+      await complete.promise
+      expect(events).toEqual([true, true, true])
+    })
+
+    it('restores a shadowed slot synchronously after a synchronous cleanup', async () => {
+      const root = new Container()
+      const inner = root.createScope()
+      let seen: Request
+      let observed: unknown
+      const app = express()
+        .use(inferdiExpress({
+          container: root,
+          disposeScope(scope, req) {
+            observed = req.di === scope
+            scope[Symbol.dispose]()
+          }
+        }))
+        .use(inferdiExpress({container: root, createScope: () => inner}))
+        .get('/', (req, res) => {
+          seen = req
+          res.send('ok')
+        })
+
+      expect(await requestText(app, '/')).toEqual({status: 200, body: 'ok'})
+      expect(observed).toBe(true)
+      expect(seen!.di).toBe(inner)
+      expect(inner.disposed).toBe(true)
+    })
+
+    it('waits to expose a scope returned during an enclosing cleanup', async () => {
+      const root = new Container()
+      const create = deferred()
+      const release = deferred()
+      const cleanupStarted = deferred()
+      const complete = deferred()
+      const events: Array<[string, boolean]> = []
+      const app = express()
+        .use(inferdiExpress({
+          container: root,
+          async disposeScope(scope, req) {
+            cleanupStarted.resolve()
+            await release.promise
+            events.push(['outer', req.di === scope])
+            await scope.dispose()
+          }
+        }))
+        .use(inferdiExpress({
+          container: root,
+          async createScope(container, _req, res) {
+            res.end('done')
+            await create.promise
+            return container.createScope()
+          },
+          setupScope(scope, req) { events.push(['setup', req.di === scope]) },
+          async disposeScope(scope, req) {
+            events.push(['inner', req.di === scope])
+            await scope.dispose()
+            complete.resolve()
+          }
+        }))
+
+      expect(await requestText(app, '/')).toEqual({status: 200, body: 'done'})
+      await cleanupStarted.promise
+      create.resolve()
+      await tick()
+      expect(events).toEqual([])
+      release.resolve()
+      await complete.promise
+      expect(events).toEqual([['outer', true], ['setup', true], ['inner', true]])
+    })
+
+    it('restores a manually owned enclosing scope after async setup cleanup', async () => {
+      const root = new Container()
+      const setupError = new Error('inner setup failed')
+      const outer = root.createScope()
+      const inner = root.createScope()
+      const seen: unknown[] = []
+      const app = express()
+        .use(inferdiExpress({
+          container: root, createScope: () => outer,
+          setupScope(_scope, req) { skipInferdiDispose(req) }
+        }))
+        .use(inferdiExpress({
+          container: root, createScope: () => inner,
+          async setupScope() { throw setupError },
+          async disposeScope(scope, req) {
+            await tick()
+            seen.push(req.di)
+            await scope.dispose()
+          }
+        }))
+        .use((error: unknown, req: Request, res: Response, _next: NextFunction) => {
+          seen.push(error, req.di)
+          res.status(409).send('handled')
+        })
+
+      expect(await requestText(app, '/')).toEqual({status: 409, body: 'handled'})
+      expect(seen).toEqual([inner, setupError, outer])
+      expect(inner.disposed).toBe(true)
+      expect(outer.disposed).toBe(false)
+      await outer.dispose()
+    })
+
+    it('releases the scope synchronously when native listener activation fails', async () => {
+      const root = new Container()
+      const scope = root.createScope()
+      const original = new Error('cannot listen')
+      const errors: unknown[] = []
+      const app = express()
+        .use((_req, res, next) => {
+          res.on('newListener', (event) => {
+            if (event === 'close') throw original
+          })
+          next()
+        })
+        .use(inferdiExpress({
+          container: root, createScope: () => scope,
+          disposeScope(target) { target[Symbol.dispose]() }
+        }))
+        .use(errorHandler(errors))
+      expect(await requestText(app, '/')).toEqual({status: 500, body: 'error'})
+      expect(errors).toEqual([original])
+      expect(scope.disposed).toBe(true)
+    })
+
+    it('routes an async scope creation rejection to Express', async () => {
+      const root = new Container()
+      const errors: unknown[] = []
+      const app = express()
+        .use(inferdiExpress({container: root, async createScope() { throw 'router' }}))
+        .get('/', (_req, res) => res.send('unexpected route'))
+        .use(errorHandler(errors))
+      expect(await requestText(app, '/')).toEqual({status: 500, body: 'error'})
+      expect((errors[0] as Error).cause).toBe('router')
+    })
+
+    it.each([undefined, false, 'route', 'router'])(
+      'routes an ambiguous setup rejection to the error handler (%s)',
+      async (cause) => {
+        const root = new Container()
+        const scope = root.createScope()
+        const errors: unknown[] = []
+        const app = express()
+          .use(inferdiExpress({
+            container: root, createScope: () => scope,
+            async setupScope() { throw cause },
+            ...(cause === false ? {disposeScope(target) { target[Symbol.dispose]() }} : {})
+          }))
+          .get('/', (_req, res) => res.send('unexpected route'))
+          .use(errorHandler(errors))
+        expect(await requestText(app, '/')).toEqual({status: 500, body: 'error'})
+        expect(errors).toHaveLength(1)
+        expect(errors[0]).toBeInstanceOf(Error)
+        expect((errors[0] as Error).cause).toBe(cause)
+        expect(scope.disposed).toBe(true)
+      }
+    )
+  })
+
   it('creates one request scope and disposes it after a successful response', async () => {
     const root = new TestRoot()
     const app = express()
@@ -184,7 +422,10 @@ describe('@inferdi/express', () => {
     expect(root.scopes[0]?.disposed).toBe(true)
   })
 
-  it('resolves an input-refined async service from a real Container', async () => {
+  it.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('resolves an input-refined async service from a real Container ($runtime)', async ({Container}) => {
     const resourceDisposed = deferred()
     let resourceDisposeCalls = 0
     let scopeDisposeCalls = 0
@@ -200,7 +441,8 @@ describe('@inferdi/express', () => {
           }
         }),
         ['requestId'],
-        'scoped'
+        'scoped',
+        'serviceLazy'
       )
     const createRequestScope = (requestId: string) => root.createScope({ requestId })
     type RequestScope = ReturnType<typeof createRequestScope>
@@ -222,7 +464,10 @@ describe('@inferdi/express', () => {
     }))
     app.get('/service', async (req, res) => {
       const scope = req.di as unknown as RequestScope
-      const service = await scope.getAsync('service')
+      const lazy = scope.get('serviceLazy')
+      const pending = lazy.get()
+      expect(scope.getAsync('service')).toBe(pending)
+      const service = await pending
       res.json({ requestId: service.requestId })
     })
 
@@ -672,7 +917,47 @@ describe('@inferdi/express', () => {
 
     expect(failure).toBeInstanceOf(TypeError)
     expect(root.scopes[0]?.disposeCalls).toBe(1)
-    expect(Object.prototype.hasOwnProperty.call(req, 'di')).toBe(false)
+    expect(Object.prototype.hasOwnProperty.call(req, 'di')).toBe(true)
+  })
+
+  it.each([undefined, false])('handles a response finished during setup (autoDispose: %s)', async (autoDispose) => {
+    const root = new TestRoot()
+    const response = Object.assign(new EventEmitter(), {destroyed: false, writableFinished: false})
+    const setup = deferred()
+    const middleware = inferdiExpress({
+      container: root,
+      ...(autoDispose === false ? {autoDispose} : {}),
+      async setupScope() { await setup.promise }
+    })
+    const next = vi.fn()
+    middleware({} as Request, response as unknown as Response, next)
+
+    response.writableFinished = true
+    response.emit('finish')
+    setup.resolve()
+    await tick()
+
+    expect(root.scopes[0]?.disposeCalls).toBe(autoDispose === false ? 0 : 1)
+    expect(next).not.toHaveBeenCalled()
+    expect(response.listenerCount('close')).toBe(0)
+  })
+
+  it('logs a synchronous disposer failure directly from the completion callback', () => {
+    const root = new TestRoot()
+    const failure = new Error('dispose failed')
+    const response = new EventEmitter()
+    const log = vi.spyOn(console, 'error').mockImplementation(() => {})
+    const middleware = inferdiExpress({
+      container: root,
+      disposeScope() { throw failure }
+    })
+    try {
+      middleware({} as Request, response as unknown as Response, vi.fn())
+      response.emit('finish')
+      expect(log.mock.calls[0]?.[1]).toBe(failure)
+    } finally {
+      log.mockRestore()
+    }
   })
 
   it('removes the opposite listener and keeps cleanup idempotent', async () => {
@@ -994,19 +1279,25 @@ describe('@inferdi/express', () => {
     const routeError = new Error('route failed')
     const errors: unknown[] = []
     const app = express()
+    const router = express.Router()
+    let routeScope: TestScope | undefined
+    let errorScope: TestScope | undefined
 
     app.use(inferdiExpress({ container: root }))
-    app.get('/boom', (req, _res, next) => {
+    router.get('/boom', async (req) => {
+      routeScope = req.di
       skipInferdiDispose(req)
-      next(routeError)
+      throw routeError
     })
+    app.use(router)
     app.use((
       error: unknown,
-      _req: Request,
+      req: Request,
       res: Response,
       _next: NextFunction
     ) => {
       errors.push(error)
+      errorScope = req.di
       res.status(409).json({ message: (error as Error).message })
     })
 
@@ -1020,6 +1311,8 @@ describe('@inferdi/express', () => {
      */
     const scope = root.scopes[0]
     try {
+      expect(routeScope).toBe(scope)
+      expect(errorScope).toBe(scope)
       expect(scope?.disposeCalls).toBe(0)
     } finally {
       await scope?.dispose()

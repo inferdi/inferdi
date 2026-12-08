@@ -1,6 +1,6 @@
 import {describe, it, expect} from 'vitest'
-import {Container} from '../src/Container'
-import {hasGc, waitForGC} from './helpers'
+import {Container as Development} from '../src/development'
+import {hasGc, runtimes, waitForGC, type RuntimeConstructor} from './helpers'
 
 /*
  * ────────────────────────────────────────────────────────────────────────────
@@ -19,7 +19,7 @@ import {hasGc, waitForGC} from './helpers'
  */
 
 // A separate function (not an IIFE!) — its scope is guaranteed to leave the stack after return
-async function allocateSingletonAndDispose(): Promise<WeakRef<object>> {
+async function allocateSingletonAndDispose(Container: RuntimeConstructor): Promise<WeakRef<object>> {
   class Heavy {
     public payload = new Array(1000).fill(0)
   }
@@ -35,7 +35,7 @@ async function allocateSingletonAndDispose(): Promise<WeakRef<object>> {
  * The factory closure captures heavy. After dispose, regs.clear() must drop
  * the reference to the closure so that heavy becomes GC-reachable
  */
-async function allocateFactoryClosureAndDispose(): Promise<WeakRef<object>> {
+async function allocateFactoryClosureAndDispose(Container: RuntimeConstructor): Promise<WeakRef<object>> {
   class Heavy {
     public payload = new Array(1000).fill(0)
   }
@@ -58,7 +58,7 @@ async function allocateFactoryClosureAndDispose(): Promise<WeakRef<object>> {
 }
 
 // Symbol-keyed singleton must be released after dispose just like a string-keyed one
-async function allocateSymbolKeyedSingletonAndDispose(): Promise<WeakRef<object>> {
+async function allocateSymbolKeyedSingletonAndDispose(Container: RuntimeConstructor): Promise<WeakRef<object>> {
   class Heavy {
     public payload = new Array(1000).fill(0)
   }
@@ -71,6 +71,7 @@ async function allocateSymbolKeyedSingletonAndDispose(): Promise<WeakRef<object>
 }
 
 async function allocateScopeInputAndDispose(
+  Container: RuntimeConstructor,
   mode: 'async' | 'sync'
 ): Promise<{scope: object; inputRef: WeakRef<object>}> {
   const input = {payload: new Array(1000).fill(0)}
@@ -88,26 +89,26 @@ async function allocateScopeInputAndDispose(
   return {scope, inputRef}
 }
 
-describe.skipIf(!hasGc)('Phase 5 — memory leaks', () => {
+describe.skipIf(!hasGc).each(runtimes)('%s memory release', (_runtime, Container) => {
   it('singleton instance is released after dispose (WeakRef.deref() → undefined)', async () => {
-    const ref = await allocateSingletonAndDispose()
+    const ref = await allocateSingletonAndDispose(Container)
     expect(await waitForGC(ref)).toBe(true)
   })
 
   it('registerFactory closure is released after dispose (regs.clear actually works)', async () => {
-    const ref = await allocateFactoryClosureAndDispose()
+    const ref = await allocateFactoryClosureAndDispose(Container)
     expect(await waitForGC(ref)).toBe(true)
   })
 
   it('symbol-keyed singleton instance is released after dispose', async () => {
-    const ref = await allocateSymbolKeyedSingletonAndDispose()
+    const ref = await allocateSymbolKeyedSingletonAndDispose(Container)
     expect(await waitForGC(ref)).toBe(true)
   })
 
   it.each(['async', 'sync'] as const)(
     '%s disposal releases the scope-input snapshot while the scope stays reachable',
     async (mode) => {
-      const {scope, inputRef} = await allocateScopeInputAndDispose(mode)
+      const {scope, inputRef} = await allocateScopeInputAndDispose(Container, mode)
 
       expect(await waitForGC(inputRef)).toBe(true)
       expect(scope).toBeInstanceOf(Container)
@@ -177,4 +178,56 @@ describe.skipIf(!hasGc)('Phase 5 — memory leaks', () => {
     expect(await waitForGC(rootWeak)).toBe(true)
     expect(childRef).toBeInstanceOf(Container)
   })
+})
+
+async function makeForgottenScope(root: Development): Promise<WeakRef<object>> {
+  return new WeakRef(root.createScope().registerValue('local', 'forgotten'))
+}
+
+it.skipIf(!hasGc)('development releases key claims from unreachable scopes', async () => {
+  const parent = new Development()
+  const scope = await makeForgottenScope(parent)
+  expect(await waitForGC(scope)).toBe(true)
+  const updated = parent.registerValue('local', 1)
+  expect(updated.get('local')).toBe(1)
+})
+
+it.skipIf(!hasGc)('development releases inherited scoped cache claims after collection', async () => {
+  const root = new Development().registerFactory('resource', (): number => 1, 'scoped')
+  const branch = root.createScope()
+  async function resolveForgottenLeaf() {
+    const leaf = branch.createScope().createScope()
+    expect(leaf.get('resource')).toBe(1)
+    return new WeakRef(leaf)
+  }
+  const forgotten = await resolveForgottenLeaf()
+  expect(() => branch.override('resource', 2)).toThrow(/inherited registration already cached in a descendant/)
+  expect(await waitForGC(forgotten)).toBe(true)
+  expect(branch.override('resource', 2).get('resource')).toBe(2)
+  await branch.dispose()
+  await root.dispose()
+})
+
+it.skipIf(!hasGc)('finalizes a consumer after a later resolution closes its captured lookup scope', async () => {
+  const provider = new Development().registerValue('first', 1).registerValue('second', 2)
+  const lookup = provider.createScope()
+  const owners = new Development()
+
+  async function resolveForgottenConsumer() {
+    const owner = owners.createScope().registerFactory('consumer', () => lookup.get('first'))
+    expect(owner.get('consumer')).toBe(1)
+    return new WeakRef(owner)
+  }
+
+  const forgotten = await resolveForgottenConsumer()
+  const closer = new Development().registerFactory('closer', () => {
+    const value = lookup.get('second')
+    lookup[Symbol.dispose]()
+    return value
+  })
+  expect(closer.get('closer')).toBe(2)
+  expect(await waitForGC(forgotten)).toBe(true)
+  expect(owners.registerValue('consumer', 3).get('consumer')).toBe(3)
+
+  await Promise.all([provider.dispose(), owners.dispose(), closer.dispose()])
 })

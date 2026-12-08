@@ -1,6 +1,7 @@
 import { Elysia, t } from 'elysia'
 import {afterEach, describe, expect, it, vi} from 'vitest'
-import {Container} from '@inferdi/inferdi'
+import {Container as ProductionContainer} from '@inferdi/inferdi/production'
+import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
 import {
   inferdiElysia,
   skipInferdiDispose,
@@ -99,6 +100,43 @@ describe('@inferdi/elysia', () => {
     vi.restoreAllMocks()
   })
 
+  it.each([false, true])('isolates concurrent executions of the same Request (skip first: %s)', async (skipFirst) => {
+    const root = new TestRoot()
+    const both = deferred()
+    const release = deferred()
+    let runs = 0
+    const app = new Elysia()
+      .use(inferdiElysia({container: root}))
+      .get('/reuse', async (context) => {
+        const run = ++runs
+        if (run === 1 && skipFirst) skipInferdiDispose(context)
+        if (run === 2) both.resolve()
+        await release.promise
+        return String(run)
+      })
+    const sameRequest = request('/reuse')
+    const responses = [app.handle(sameRequest), app.handle(sameRequest)]
+    await both.promise
+    release.resolve()
+    expect(await Promise.all(responses.map(async (response) => (await response).text())))
+      .toEqual(['1', '2'])
+    await waitForAfterResponse()
+
+    expect(root.scopes.map((scope) => scope.disposeCalls)).toEqual([skipFirst ? 0 : 1, 1])
+    if (skipFirst) await root.scopes[0]?.dispose()
+  })
+
+  it('honors manual ownership set with a request-only context', async () => {
+    const root = new TestRoot()
+    const app = new Elysia().use(inferdiElysia({container: root})).get('/manual', () => 'ok')
+    const manualRequest = request('/manual')
+    skipInferdiDispose({request: manualRequest})
+    expect(await (await app.handle(manualRequest)).text()).toBe('ok')
+    await waitForAfterResponse()
+    expect(root.scopes[0]?.disposeCalls).toBe(0)
+    await root.scopes[0]?.dispose()
+  })
+
   it('creates one request scope and disposes it after a successful response', async () => {
     const root = new TestRoot()
     const app = new Elysia()
@@ -117,7 +155,10 @@ describe('@inferdi/elysia', () => {
     expect(root.scopes[0]?.disposed).toBe(true)
   })
 
-  it('resolves and disposes a real input-refined async Container scope', async () => {
+  it.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('resolves and disposes a real input-refined async Container scope ($runtime)', async ({Container}) => {
     const resourceDisposed = deferred()
     const laterAfterResponse = deferred<boolean>()
     let resourceDisposeCalls = 0
@@ -135,7 +176,8 @@ describe('@inferdi/elysia', () => {
           }
         }),
         ['requestId'],
-        'scoped'
+        'scoped',
+        'serviceLazy'
       )
     const app = new Elysia()
       .use(inferdiElysia({
@@ -156,7 +198,10 @@ describe('@inferdi/elysia', () => {
         laterAfterResponse.resolve(resourceDisposeCalls === 1)
       })
       .get('/service', async ({ di }) => {
-        const service = await di.getAsync('service')
+        const lazy = di.get('serviceLazy')
+        const pending = lazy.get()
+        expect(di.getAsync('service')).toBe(pending)
+        const service = await pending
         return { requestId: service.requestId }
       })
 
@@ -702,6 +747,106 @@ describe('@inferdi/elysia', () => {
     expect(handled.value).toBeInstanceOf(Error)
     expect(setupValidatedScope).not.toHaveBeenCalled()
     expect(root.scopes[0]?.disposeCalls).toBe(1)
+  })
+
+  describe.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('validated scope composition ($runtime)', ({Container}) => {
+    it.each([undefined, false])('closes a failed validated scope before onError (autoDispose %s)', async (autoDispose) => {
+      const root = new Container()
+      const scope = root.createScope()
+      const failure = new Error('validated setup failed')
+      const observed: unknown[] = []
+      const app = new Elysia()
+        .use(inferdiElysia({
+          container: root, createScope: () => scope,
+          ...(autoDispose === false ? {autoDispose} : {}),
+          async setupValidatedScope(_scope, ctx) {
+            skipInferdiDispose(ctx)
+            throw failure
+          },
+          async disposeScope(target, ctx) {
+            await delay(0)
+            observed.push(ctx.phase, ctx.di, ctx.error)
+            await target.dispose()
+          }
+        }))
+        .onError((ctx) => {
+          observed.push(ctx.error, Reflect.get(ctx, 'di'), scope.disposed)
+          return 'handled'
+        })
+        .get('/', () => 'unexpected route')
+
+      expect(await (await app.handle(request('/'))).text()).toBe('handled')
+      await waitForAfterResponse()
+      expect(observed).toEqual(['setup', scope, failure, failure, undefined, true])
+    })
+
+    it.each([0, 1, 2])('exposes and unwinds same-key scopes (failing hook %s)', async (failing) => {
+      const root = new Container()
+      const first = root.createScope()
+      const secondRoot = new Container()
+      const secondCreation = vi.spyOn(secondRoot, 'createScope')
+      const failure = new Error('one validated setup failed')
+      const events: unknown[] = []
+      const app = new Elysia()
+        .use(inferdiElysia({
+          container: root, createScope: () => first,
+          async setupValidatedScope(scope, ctx) {
+            await delay(0)
+            events.push(ctx.di === scope)
+            if (failing === 1) {
+              skipInferdiDispose(ctx)
+              throw failure
+            }
+          }
+        }))
+        .use(inferdiElysia({
+          container: secondRoot,
+          ...(failing !== 2 ? {autoDispose: false} : {}),
+          async setupValidatedScope(scope, ctx) {
+            await delay(0)
+            events.push(ctx.di === scope)
+            if (failing === 2) throw failure
+          }
+        }))
+        .onError(ctx => { events.push(ctx.error, Reflect.get(ctx, 'di')); return 'handled' })
+        .get('/', ctx => { events.push(ctx.di); return 'last' })
+
+      expect(await (await app.handle(request('/'))).text()).toBe(failing ? 'handled' : 'last')
+      await waitForAfterResponse()
+      const second = secondCreation.mock.results[0]?.value
+      expect(events).toEqual(failing === 1
+        ? [true, failure, second]
+        : failing === 2 ? [true, true, failure, first] : [true, true, second])
+      expect(first.disposed).toBe(true)
+      expect(second?.disposed).toBe(failing !== 0)
+      if (failing === 0) await second?.dispose()
+    })
+  })
+
+  it.each(['set', 'phase', 'request', 'url', 'qi', '__proto__', 'constructor', 'prototype'])('rejects a reserved runtime context key %s', (reserved) => {
+    const key: string = reserved
+    const root = new TestRoot()
+    expect(() => inferdiElysia({container: root, key})).toThrow('is reserved')
+    expect(() => inferdiElysia({container: root, key, scopePerRequest: false})).toThrow('is reserved')
+    expect(root.createScopeCalls).toBe(0)
+  })
+
+  it.each([true, false])('honors skip when an earlier onError handles the error (aot %s)', async (aot) => {
+    const root = new TestRoot()
+    const app = new Elysia({aot})
+      .onError(() => 'handled')
+      .use(inferdiElysia({container: root}))
+      .get('/', (ctx) => {
+        skipInferdiDispose(ctx)
+        throw new Error('route failed')
+      })
+    expect(await (await app.handle(request('/'))).text()).toBe('handled')
+    await waitForAfterResponse()
+    expect(root.scopes[0]?.disposeCalls).toBe(0)
+    await root.scopes[0]?.dispose()
   })
 
   it('disposes after setupValidatedScope failures without running the handler', async () => {
@@ -1294,6 +1439,19 @@ describe('@inferdi/elysia', () => {
     expect(root.createScopeCalls).toBe(0)
   })
 
+  it.each([true, false])('exposes the root under an empty key (AOT %s)', async aot => {
+    const root = new TestRoot()
+    const app = new Elysia({aot})
+      .use(inferdiElysia({container: root, scopePerRequest: false, key: ''}))
+      .get('/health', ctx => String(ctx[''] === root))
+
+    const response = await app.handle(request('/health'))
+
+    expect(response.status).toBe(200)
+    expect(await response.text()).toBe('true')
+    expect(root.createScopeCalls).toBe(0)
+  })
+
   it('keeps differently keyed plugin instances independent', async () => {
     const firstRoot = new TestRoot()
     const secondRoot = new TestRoot()
@@ -1336,7 +1494,7 @@ describe('@inferdi/elysia', () => {
     expect(secondRoot.scopes[0]?.disposeCalls).toBe(1)
   })
 
-  it('adds no request-time parsing inference to routes in scope', async () => {
+  it.each([false, true])('adds no request-time parsing inference (validated setup %s)', async (validated) => {
     /*
      * Elysia's Sucrose statically analyzes every lifecycle handler; the moment
      * one passes the whole `context` to another function it marks body/query/
@@ -1354,7 +1512,10 @@ describe('@inferdi/elysia', () => {
 
     const bare = buildApp()
     await bare.modules
-    const withPlugin = buildApp(inferdiElysia({ container: new TestRoot() }))
+    const withPlugin = buildApp(inferdiElysia({
+      container: new TestRoot(),
+      ...(validated ? {setupValidatedScope() {}} : {})
+    }))
     await withPlugin.modules
 
     const bareInference = readInference(bare)

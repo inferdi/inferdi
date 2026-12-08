@@ -1,55 +1,50 @@
 # Bad Practices
 
-Keep using the container reference returned by the latest `register*` call. An older reference carries an older graph type, even though it points to the same runtime container.
+Keep the container returned by each registration and `.use()` call. An older reference points to the same runtime object but carries an older graph type. Exercise composition and teardown with `@inferdi/inferdi/development` to catch observable mistakes.
+
+<h6 id="stale-builder-references" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
 
 ## Reusing an old builder reference
 
-Each `register*` method mutates the container and returns that object with a widened generic type. TypeScript widens the return value. It does not change the type of references created before the call.
+Each registration updates the runtime object and returns it with a refined graph type. Here `base` still has the empty graph type, so the duplicate call compiles. The development runtime throws `KEY_COLLISION` before changing the registration.
 
 ```ts
-class Consumer {
-  constructor(readonly dependency: number) {}
-}
+import { Container } from '@inferdi/inferdi/development'
 
 const base = new Container()
-const syncGraph = base
-  .registerValue('dependency', 1)
-  .registerClass('consumer', Consumer, ['dependency'])
-
-// Compiles because base still has the type Container<{}>.
-base.registerAsyncFactory('dependency', async () => 2, [])
-
-// Typed as number, but the new registration supplies Promise<number>.
-syncGraph.get('consumer').dependency
+const app = base.registerValue('port', 8080)
+base.registerValue('port', 8081) // [!code error]
 ```
-
-`base` and `syncGraph` point to the same object. The last registration overwrites the runtime entry for `dependency`, while the `syncGraph` type still describes the original synchronous graph. Classes registered before the overwrite keep their dependency classification.
 
 ## Why the compiler permits it
 
-Duplicate-key checking uses the keys in the receiver's graph type. The type of `syncGraph` contains `dependency`, so registering that key through `syncGraph` produces a type error. The type of `base` remains `Container<{}>`, where `keyof T` is `never`.
-
-TypeScript does not update generic arguments across aliases of a mutable object. It also has no linear or affine types that could mark `base` as consumed after a registration. InferDI does not add a registry lookup to every registration to track stale aliases at runtime, since that would add cost to valid graph construction.
+Duplicate-key checking uses the graph type of the receiver. TypeScript rejects the same duplicate on `app`, whose type includes `port`. TypeScript cannot update the graph types of other references when a mutable object changes. Production assumes a valid graph, so the result of a duplicate registration there is unspecified.
 
 ## Keep the latest returned reference
 
-Build the graph in one chain and use its result:
+```ts twoslash
+import { Container } from '@inferdi/inferdi'
 
-```ts
-const container = new Container()
-  .registerValue('dependency', 1)
-  .registerClass('consumer', Consumer, ['dependency'])
+const app = new Container()
+  .registerValue('port', 8080)
+  .registerFactory('serverUrl', (c) => `http://localhost:${c.get('port')}`, ['port'])
 
-container.get('consumer')
+app.get('serverUrl')
 ```
 
-Do not ignore a `register*` return value and then continue registration through an earlier reference. A module should also return the container produced by its final registration. See [Modules](./modules).
+Use the result of every registration and `.use()`. In a module, register through the supplied `ModuleContainer` and return the result of the last registration. Every branch must add the same output keys. See [Modules](./modules).
+
+Existing child scopes see free keys added to an ancestor at runtime. Their types still describe the graph they were created with, and `.has()` is a boolean registration check. Create a new scope from the refined parent reference when code needs typed access to the new key.
 
 ## Do not use `register*` as a replacement API
 
-Choose each production registration once while building the graph. Use normal control flow or `.use()` when configuration selects between implementations.
+Choose implementations during composition and register each key once per branch. In development, a duplicate primary key, lazy companion, or supplied scope input is a collision. This includes a late ancestor registration that would conflict with a live descendant.
 
-Tests may use `.override()` before resolution when the replacement preserves the original lifetime, lazy mode, and async mode. `.override()` cannot convert a synchronous registration into a declarative async registration. See [Testing and Overrides](./testing).
+For test fixtures, import `Container` from `@inferdi/inferdi/testing` and apply `.override()` before resolving the graph. Use a replacement compatible with the original service type, including its lazy wrapper when applicable. A local `registerValue()` entry is already cached, so supply a different value when building the fixture. See [Testing and Overrides](./testing).
+
+## Treating a Promise value as an async registration
+
+A Promise returned from `registerFactory()` is a synchronous service value. A dependent constructor receives the Promise itself. For initialization that InferDI should await before passing the result to dependents, use `registerAsyncFactory()` with explicit dependencies and resolve through `getAsync()`. See [Async Dependencies](./async-dependencies).
 
 ## Service Locator in Business Logic
 
@@ -69,7 +64,7 @@ class UserController {
 }
 ```
 
-Keep resolver-aware factories in the composition root when assembly code truly needs them.
+Declare dependencies in constructor or factory tuples. When assembly needs a resolver-aware factory, use the resolver supplied to the callback. A container captured from an outer scope can read from the wrong request scope and hides the dependency from the graph type.
 
 ## Global Request Scope
 
@@ -81,14 +76,15 @@ let currentScope = root.createScope({ request }) // [!code warning]
 async function handle(request: Request) {
   const scope = root.createScope({ request }) // [!code focus]
   try {
-    return await scope.getAsync('handler')
+    const handler = await scope.getAsync('handler')
+    return await handler.run()
   } finally {
     await scope.dispose()
   }
 }
 ```
 
-Framework adapters automate that boundary while preserving the same ownership rules.
+If a stream or background task uses scoped services after the handler returns, keep the scope open until that work completes. Follow the [adapter’s lifecycle](../adapters/) when transferring cleanup to the application.
 
 ## Erasing the Concrete Container Type
 
@@ -102,18 +98,21 @@ const buildContainer = () => new Container() // [!code ++]
 type AppContainer = ReturnType<typeof buildContainer>
 ```
 
-Use `ReturnType` for application-owned container and scope aliases rather than reconstructing their generic arguments.
+Use `ReturnType` on a concrete builder or scope-opening function. For a named module, `satisfies Module<Requirements, Provides>` checks the public interface and preserves the inferred types needed for test overrides. See [named modules](./modules).
 
 ## Losing Ownership
 
 Creating a scope without a matching cleanup path leaks owned scoped instances. Put cleanup at the same lifecycle boundary as creation:
 
 ```ts
-const scope = root.createScope({ request }) // [!code warning]
-return scope.get('handler').run()
-
-await using ownedScope = root.createScope({ request }) // [!code focus]
-return ownedScope.get('handler').run()
+async function handle(request: Request) {
+  const scope = root.createScope({ request }) // [!code --]
+  await using scope = root.createScope({ request }) // [!code ++]
+  const handler = await scope.getAsync('handler')
+  return await handler.run()
+}
 ```
 
-If `await using` is not available in your toolchain, use `try/finally` and `await scope.dispose()`. Values, overrides, scope inputs, and transient results remain caller-owned and need their own cleanup policy.
+Use `await using` or `try/finally` with `await scope.dispose()` when owned services can initialize or clean up asynchronously. Let the scope’s caller start disposal after the work completes. A factory or disposer waiting for its own owner’s teardown can deadlock.
+
+Close child scopes individually before their ancestors at shutdown. Closing a parent leaves each child responsible for its own cleanup. New resolutions through that branch violate the contract, even for cached child services. A disposable factory or class result can have only one cache owner. Values, overrides, scope inputs, and transient results remain caller-owned. See [Scopes and Disposal](./scopes).

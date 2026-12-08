@@ -1,5 +1,8 @@
+import {Container as Development} from '../src/development'
 import {bench, describe} from 'vitest'
-import {Container} from '../src/Container'
+import {Container} from '../src/production'
+
+const createContainer = (development: boolean): Container => development ? new Development() : new Container()
 
 const BENCH_OPTIONS = {time: 300, warmupTime: 150} as const
 const HOT_BATCH_SIZE = 100
@@ -55,7 +58,7 @@ interface DynamicLifetimeContainer {
 }
 
 function build(strict: boolean, kind: DynamicLifetime = 'transient') {
-  return (new Container(strict ? {} : {fast: true}) as unknown as DynamicLifetimeContainer)
+  return (createContainer(strict) as unknown as DynamicLifetimeContainer)
     .registerClass('l0', L0, [], kind)
     .registerClass('l1', L1, ['l0'], kind)
     .registerClass('l2', L2, ['l1'], kind)
@@ -69,7 +72,7 @@ function build(strict: boolean, kind: DynamicLifetime = 'transient') {
 }
 
 function buildFactory(strict: boolean, kind: DynamicLifetime = 'transient') {
-  return (new Container(strict ? {} : {fast: true}) as unknown as DynamicLifetimeContainer)
+  return (createContainer(strict) as unknown as DynamicLifetimeContainer)
     .registerFactory('l0', () => new L0(), kind)
     .registerFactory('l1', (c) => new L1(c.get('l0')), kind)
     .registerFactory('l2', (c) => new L2(c.get('l1')), kind)
@@ -89,7 +92,7 @@ function resolveHot(container: DynamicLifetimeContainer): void {
 }
 
 function buildRequestGraph(strict: boolean) {
-  return new Container(strict ? {} : {fast: true})
+  return createContainer(strict)
     .registerClass('config', Config, [])
     .registerClass('database', Database, [])
     .registerClass('logger', Logger, [])
@@ -108,7 +111,7 @@ function buildRequestGraph(strict: boolean) {
 }
 
 function buildRequestGraphFactory(strict: boolean) {
-  return new Container(strict ? {} : {fast: true})
+  return createContainer(strict)
     .registerClass('config', Config, [])
     .registerClass('database', Database, [])
     .registerClass('logger', Logger, [])
@@ -139,7 +142,7 @@ describe('registerClass deep transient graph', () => {
     resolveHot(strict)
   }, BENCH_OPTIONS)
 
-  bench(`transient depth-10 resolve x${HOT_BATCH_SIZE}, fast`, () => {
+  bench(`transient depth-10 resolve x${HOT_BATCH_SIZE}, production`, () => {
     resolveHot(fast)
   }, BENCH_OPTIONS)
 
@@ -164,7 +167,7 @@ describe('direct registerFactory control', () => {
     resolveHot(strict)
   }, BENCH_OPTIONS)
 
-  bench(`transient depth-10 resolve x${HOT_BATCH_SIZE}, fast`, () => {
+  bench(`transient depth-10 resolve x${HOT_BATCH_SIZE}, production`, () => {
     resolveHot(fast)
   }, BENCH_OPTIONS)
 
@@ -196,7 +199,7 @@ describe('production-shaped request graph (mixed arity)', () => {
     sink ^= resolveRequest(classStrict)
   }, BENCH_OPTIONS)
 
-  bench('registerClass, fast: scope + transient request', () => {
+  bench('registerClass, production: scope + transient request', () => {
     sink ^= resolveRequest(classFast)
   }, BENCH_OPTIONS)
 
@@ -204,7 +207,7 @@ describe('production-shaped request graph (mixed arity)', () => {
     sink ^= resolveRequest(factoryStrict)
   }, BENCH_OPTIONS)
 
-  bench('registerFactory, fast: scope + transient request', () => {
+  bench('registerFactory, production: scope + transient request', () => {
     sink ^= resolveRequest(factoryFast)
   }, BENCH_OPTIONS)
 

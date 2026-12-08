@@ -34,6 +34,8 @@ expect(messages).toEqual(['find 42'])
 当测试需要用 mock 替换现有注册时，请使用 `.override()`。
 
 ```ts
+import { Container } from '@inferdi/inferdi/testing'
+
 function buildContainer() {
   return new Container()
     .registerClass('logger', ConsoleLogger, [])
@@ -46,7 +48,18 @@ const c = buildContainer()
   .override('db', mockDb)
 ```
 
-覆盖值必须可赋值给原始注册的类型。缺失的键和不兼容的 mock 都是 TypeScript 错误。
+替换值必须能赋给每个候选键对应的已注册服务类型。如果各服务需要不同的值，请先缩小键的类型，再调用 `.override()`。
+
+```ts
+const app = new Container()
+  .registerFactory('port', (): number => 80)
+  .registerFactory('host', (): string => 'localhost')
+
+function replace(key: 'port' | 'host') {
+  if (key === 'port') return app.override(key, 8080)
+  return app.override(key, 'test')
+}
+```
 
 ## 类型化 Provider
 
@@ -70,10 +83,10 @@ const providers: TestProviders = {
 
 ```ts
 const logger = c.get('logger')
-c.override('logger', mockLogger)
+c.override('logger', mockLogger) // LATE_OVERRIDE
 ```
 
-第二行会抛出异常，因为 singleton 值已缓存在当前容器中。该检查有意只依赖本地缓存：它也能发现缓存在当前作用域中的 scoped 值、`registerValue` 和重复覆盖。在默认 `{fast: false}` 下，transient 解析以及通过子容器解析但由祖先容器拥有的值不会进入本地缓存，因此不会被记录。Fast scope 可以把委托解析的 singleton 镜像到本地缓存中，并且不支持激活后的变更。已经返回的 transient 仍由原调用方持有，之后的解析则会返回 mock。这是需要了解的契约边界，并不意味着应当延迟覆盖；在解析依赖图之前完成所有覆盖才能避免图发生割裂。
+开发运行时会拒绝替换正在创建或已缓存的服务。如果缓存中的消费者已读取某个依赖，即使依赖是瞬态的，替换也可能被拒绝。部分已完成的读取无法留下阻止替换的记录。测试需要其他依赖时，请创建新的依赖图或作用域。
 
 ## 所有权
 
@@ -88,3 +101,36 @@ const scope = root.createScope().override('db', mockDb)
 ```
 
 根容器和同级作用域不受影响。父级的覆盖通过常规的父级查找仍然可见。
+
+## 选择运行时
+
+关于如何验证依赖图和构建产物，参见[开发版与生产版](../guide/runtime-selection)。
+
+如果应用内部调用 `new Container()`，请使用 `NODE_OPTIONS=--conditions=development` 启动 Vitest。收窄类型并应用替换之前，先验证对象使用的构造器。
+
+```ts
+import { Container, type ModuleContainer, type Spec } from '@inferdi/inferdi'
+import { Container as Testing } from '@inferdi/inferdi/testing'
+
+type Config = { port: Spec<number> }
+type Address = { address: Spec<string> }
+
+const services = (c: ModuleContainer<Config>) =>
+  c.registerFactory('address', (r) => `:${r.get('port')}`)
+
+const fixture = new Testing()
+  .registerFactory('port', () => 80)
+  .use(services)
+  .override('port', 81)
+fixture.get('address') // ':81'
+
+function buildApp() {
+  return new Container().registerFactory('port', () => 80).use(services)
+}
+
+const app = buildApp()
+if (app.constructor !== Testing) throw new Error('Run with --conditions=development')
+const appFixture = app as Testing<Config & Address>
+appFixture.override('port', 82)
+appFixture.get('address') // ':82'
+```

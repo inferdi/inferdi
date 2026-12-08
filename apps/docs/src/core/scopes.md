@@ -1,6 +1,6 @@
 # Scopes and Disposal
 
-A scope bounds the lifetime of request-local services to a single unit of work. A child scope inherits every parent registration, but caches its own scoped instances and owns their teardown — so the scope created for one request never shares state with, or outlives, another.
+A scope gives a unit of work its own cache for scoped services. It inherits registrations and supplied inputs from its ancestors. Each scope owns its own cached scoped resources and has a separate teardown boundary.
 
 ```ts
 const root = new Container()
@@ -10,13 +10,15 @@ const root = new Container()
 
 async function handle(request: Request) {
   await using scope = root.createScope({ request })
-  return scope.get('handler').run()
+  return await scope.get('handler').run()
 }
 ```
 
 `db` is a root singleton. The request is an application-owned scope input, while `handler` is created and owned by the request scope.
 
-`scoped` registrations belong to child scopes. With `fast: false` (the default), resolving one from the root throws `Scoped "key" cannot be resolved from the root container. Use createScope().` Call `createScope()`, then resolve the key from its result. `fast: true` skips this runtime guard.
+Resolve `scoped` services in the child returned by `createScope()`. Development reports a root read with `SCOPE_REQUIRED`. A parent or intermediate scope can still register a free key while descendants are alive.
+
+Development rejects collisions with existing registrations or supplied scope inputs, including conflicts introduced by late ancestor registrations. Production assumes a valid graph.
 
 ## Scope Inputs
 
@@ -46,7 +48,7 @@ Ownership depends on the registration kind, not simply on which code called a co
 | `.override()` value | Application or test fixture |
 | Scope input | Code that opens the scope |
 
-`root.dispose()` does not cascade into already-created child scopes. Dispose scopes at their own lifecycle boundary.
+Resolve only while the scope and all of its ancestors are open. Development diagnoses reads through a closed branch, including cache hits. Closing an ancestor does not close its descendants or cancel initialization that has already started. Close children at their own lifecycle boundaries, before their ancestors when possible.
 
 ## Native Resource Management
 
@@ -59,12 +61,20 @@ await using asyncScope = root.createScope()
 
 Use `await using` or `await container.dispose()` when any owned resource may be async.
 
+Synchronous teardown uses `Symbol.dispose` and `.dispose()`. Async-only methods require asynchronous teardown.
+
 ## Disposal Protocol
 
-Owned instances are disposed in reverse creation order. The container probes:
+Asynchronous teardown releases owned instances in reverse creation order and checks disposal methods in this order.
 
 1. `Symbol.asyncDispose`
 2. `Symbol.dispose`
 3. `.dispose()`
 
 If multiple disposers fail, InferDI collects them in an `AggregateError` so one bad cleanup does not prevent later resources from closing.
+
+Async disposal observes every cached initialization before awaiting them. Once they settle, resources are released in reverse order of first ownership. Aliases of the same resource are released once.
+
+Start teardown at the container’s lifecycle boundary. `dispose()` rejects during the synchronous part of cached service creation or an owned disposer, and when a factory or disposer returns the owner’s active disposal Promise directly. `[Symbol.dispose]()` throws during synchronous creation on an open container. A callback that waits for its own teardown after an asynchronous boundary can still deadlock.
+
+Async disposal is local and idempotent. Concurrent calls share the in-flight Promise. One disposable resource can belong to only one cache owner. Within that owner, aliases are released once, in reverse order of first creation.

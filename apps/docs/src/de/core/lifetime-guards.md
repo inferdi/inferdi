@@ -8,7 +8,7 @@ InferDI kennt drei Lebensdauern:
 | `scoped` | einmal je Kind-Scope | Kind-Scope | ja |
 | `transient` | bei jeder Auflösung | keiner | nein |
 
-Löse `scoped`-Schlüssel in einem mit `createScope()` erzeugten Kind auf. Der Standardmodus weist die Auflösung aus dem Root-Container zurück.
+Löse `scoped`-Dienste im Kind-Scope aus `createScope()` auf. Die Entwicklungslaufzeit meldet Zugriffe am Root mit `SCOPE_REQUIRED`. Eltern- und Zwischen-Scopes können freie Schlüssel registrieren, solange untergeordnete Scopes offen sind.
 
 ## Die Lebensdauerregel
 
@@ -31,9 +31,6 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-TypeScript weist die Registrierung in jedem Laufzeitmodus zurück. Wird das Typsystem durch einen Cast umgangen, lehnt der Standardmodus die Beziehung zusätzlich zur Laufzeit ab.
+Die Entwicklungslaufzeit prüft synchrone Zyklen und Lebensdauerverletzungen im selben Baum, auch bei gecachten kurzlebigen Werten. Löse deklarativ asynchrone Dienste mit `getAsync()` auf.
 
 Deklarierte Scope-Eingaben zählen als scoped Abhängigkeiten. Registriere Verbraucher von Request-, Auth-, Mandanten- oder Jobdaten als `scoped` oder `transient`; einen Singleton-Verbraucher weist der Compiler zurück. Siehe [Scope-Eingaben](./scope-inputs).
-
-Die Laufzeitdurchsetzung hängt vom Containervertrag ab. [Containeroptionen](../reference/api#container-options) beschreibt den Standard- und den `fast`-Modus.
-

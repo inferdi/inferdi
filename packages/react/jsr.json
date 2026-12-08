@@ -1,10 +1,13 @@
 {
   "name": "@inferdi/react",
-  "version": "6.1.1",
+  "version": "7.0.0",
   "license": "MIT",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./scopes": "./src/scopes.ts"
+  },
   "imports": {
-    "@inferdi/inferdi": "jsr:@inferdi/inferdi@^6.0.0",
+    "@inferdi/inferdi": "jsr:@inferdi/inferdi@^7.0.0",
     "react": "npm:react@^19.2.8"
   },
   "publish": {

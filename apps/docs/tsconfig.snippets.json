@@ -14,11 +14,36 @@
     "paths": {
       "@inferdi/inferdi": [
         "packages/inferdi/src/index.ts"
+      ],
+      "@inferdi/elysia2": [
+        "packages/elysia2/src/index.ts"
+      ],
+      "elysia": [
+        "packages/elysia2/node_modules/elysia"
+      ],
+      "@inferdi/react": [
+        "packages/react/src/index.ts"
+      ],
+      "@inferdi/react/scopes": [
+        "packages/react/src/scopes.ts"
+      ],
+      "react": [
+        "packages/react/node_modules/@types/react"
+      ],
+      "react/*": [
+        "packages/react/node_modules/@types/react/*"
+      ],
+      "react-dom/*": [
+        "packages/react/node_modules/@types/react-dom/*"
       ]
     },
-    "skipLibCheck": true
+    "skipLibCheck": true,
+    "jsx": "react-jsx",
+    "allowImportingTsExtensions": true
   },
   "include": [
-    "snippets/**/*.ts"
+    "snippets/**/*.ts",
+    "snippets/**/*.tsx",
+    "../../examples/backend/elysia2.ts"
   ]
 }

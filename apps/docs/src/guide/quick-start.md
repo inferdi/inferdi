@@ -1,6 +1,10 @@
+---
+description: "Install InferDI, resolve your first typed service, add request-scoped state, and configure development and production runtime selection."
+---
+
 # Quick Start
 
-Start with two ordinary classes and one explicit composition chain. Request scopes come later, after the basic graph is clear.
+Build a user directory, resolve it by key, then give each request its own context.
 
 ## Install
 
@@ -20,53 +24,51 @@ yarn add @inferdi/inferdi
 
 :::
 
-## Build the Graph
+Use TypeScript 5.2 or newer. For Bun and Deno installation commands, see [Installation](./installation).
 
-<<< ../../snippets/quick-start-sync.ts
+## Build the graph
 
-`UserService` has no InferDI import. The composition code chooses `Logger`, names both registrations, and states the constructor order. The returned `root` type now contains both services.
+In `quick-start-sync.ts`, register the name map and list its key in the dependency tuple. InferDI passes the map to the `UserDirectory` constructor.
 
-Change the constructor without updating the graph and the registration fails where you assemble the application:
+<<< ../../snippets/quick-start-sync.ts#graph
+
+## Resolve a typed service {#resolve-services}
+
+Add these lines to the same file. TypeScript infers `UserDirectory` from the `'users'` key, and the call prints `Ada` when you run the file with your TypeScript toolchain.
+
+<<< ../../snippets/quick-start-sync.ts#resolve
+
+Now try changing the dependency tuple in the registration to `['userName']`. TypeScript flags the registration in your editor or when you run `tsc` because the graph has `'userNames'`.
 
 ```ts twoslash
-// @errors: 2345
+// @errors: 2554
 import { Container } from '@inferdi/inferdi'
 
-class Logger {
-  info(message: string) {}
-}
-
-class UserService {
-  constructor(readonly logger: Logger, readonly region: string) {}
+class UserDirectory {
+  constructor(private readonly names: ReadonlyMap<string, string>) {}
 }
 
 new Container()
-  .registerClass('logger', Logger, [])
-  .registerClass('users', UserService, ['logger']) // [!code error]
+  .registerValue('userNames', new Map([['u1', 'Ada']]))
+  .registerClass('users', UserDirectory, ['userName']) // [!code error]
 ```
 
-That feedback is the practical meaning of graph type state: registrations refine the container type, and later operations must fit the graph already declared.
+Restore `'userNames'` before continuing.
 
-## Resolve Services
+## Share the directory and scope the request {#choose-lifetimes}
 
-`root.get('users')` returns `UserService` synchronously. Singleton is the default lifetime, so repeated calls return the cached instance.
+Keep `'users'` as a singleton, the default. Repeated reads reuse the same directory, including reads from child scopes. A request ID changes on each request. Declare it as an input and use a `scoped` service to keep one `RequestUsers` instance per request scope.
 
-Request data needs a shorter boundary. Declare it as a scope input, then provide it when opening a child scope:
+Save this as `quick-start-scope.ts` beside the first file.
 
 <<< ../../snippets/quick-start-scope.ts
 
-The `finally` block closes the child even when request work throws. `scope.dispose()` releases the scoped `RequestLog`; the supplied `request` value remains owned by the application. You can use `await using` instead when your TypeScript toolchain supports Explicit Resource Management.
+Call `await handle('req-1', 'u1')` to get `{ requestId: 'req-1', name: 'Ada' }`. The `finally` block closes the child scope even if the request work throws. The returned data can outlive that scope. The shared directory belongs to the root, which you close at application shutdown. Use `transient` when a service should be created on every resolution. [Scope Inputs](../core/scope-inputs) · [Scopes and Disposal](../core/scopes)
 
-## Choose Lifetimes
+## Enable development diagnostics
 
-| Lifetime | Instance policy | Cache owner | Disposal owner |
-|---|---|---|---|
-| `singleton` | one per registry owner | root or registration owner | that container |
-| `scoped` | one per resolving scope | child scope | that scope |
-| `transient` | one per resolution | none | caller |
+With the npm package and the root import from this example, run your compiled entry with `node --conditions=development dist/main.js` to enable diagnostics. See [Development and Production](./runtime-selection) for a runnable example, what to exercise in development and how to select production for deployment.
 
-Values passed through `registerValue`, `.override()`, or scope inputs also remain application-owned. A singleton cannot depend directly on a scoped or transient service; InferDI rejects the declared relationship in types and checks it again in the default runtime contract.
+## Continue with your application {#choose-the-next-page}
 
-## Choose the Next Page
-
-Read [Why InferDI](./why-inferdi) for the design trade-offs, then [Type Safety](../core/type-safety) for the full set of graph checks. [Scopes and Disposal](../core/scopes) covers ownership, and [Framework Adapters](../adapters/) connects scopes to application lifecycles.
+Split service definitions from assembly in the [Composition Root](./composition-root), or wire typed scopes into your stack with the [Framework Adapters](../adapters/). Read [Why InferDI](./why-inferdi) for the architecture behind the workflow.

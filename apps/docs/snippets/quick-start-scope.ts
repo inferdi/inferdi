@@ -1,26 +1,21 @@
-import { Container } from '@inferdi/inferdi'
+import { root, type UserDirectory } from './quick-start-sync.js'
 
-type RequestContext = {
-  requestId: string
-}
+class RequestUsers {
+  constructor(private readonly users: UserDirectory, private readonly requestId: string) {}
 
-class RequestLog {
-  constructor(readonly request: RequestContext) {}
-
-  dispose() {
-    console.info(`closed ${this.request.requestId}`)
+  find(id: string) {
+    return { requestId: this.requestId, name: this.users.find(id) }
   }
 }
 
-const root = new Container()
-  .declareScopeInputs<{ request: RequestContext }>()
-  .registerClass('requestLog', RequestLog, ['request'], 'scoped')
+const app = root
+  .declareScopeInputs<{ requestId: string }>()
+  .registerClass('requestUsers', RequestUsers, ['users', 'requestId'], 'scoped')
 
-export async function handle(request: RequestContext) {
-  const scope = root.createScope({ request })
-
+export async function handle(requestId: string, userId: string) {
+  const scope = app.createScope({ requestId })
   try {
-    return scope.get('requestLog')
+    return scope.get('requestUsers').find(userId)
   } finally {
     await scope.dispose()
   }

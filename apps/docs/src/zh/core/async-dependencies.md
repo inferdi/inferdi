@@ -133,9 +133,9 @@ try {
 
 受容器所有的异步资源支持 `await using`、`dispose()` 和 `Symbol.asyncDispose`。同步 `using` 无法展开缓存的 Promise，并会报告误用。
 
-同步释放会在抛出这项误用错误前，为缓存的原生 Promise 添加 rejection observer，因此后续拒绝不会进入 `unhandledRejection`。它不会等待 Promise，也不会同化自定义 thenable。
+同步释放时，InferDI 会尽力观察已缓存的原生 Promise，以及已调用的释放方法返回的原生 Promise 的拒绝。自定义 thenable 不会被启动。
 
-singleton 或 scoped 初始化失败后，rejected Promise 会留在缓存中，InferDI 不会自动重试。若后续依赖在 preflight 中失败，已经启动的初始化会保留原有缓存和所有权状态。
+singleton 或 scoped 初始化失败后，rejected Promise 会留在缓存中，InferDI 不会自动重试。若后续依赖在 preflight 中失败，已经启动的初始化会保留原有缓存和所有权状态。 InferDI 会尽力观察之前已读取的工厂和类初始化 Promise 的拒绝。通过 `registerValue()`、作用域输入或 `.override()` 提供的 Promise 仍由调用方负责。
 
 依赖失败可能沿多个缓存的初始化 Promise 传播。异步释放只报告一次相同的 `Error` 对象；不同对象仍是 `AggregateError` 中不同的原因，即使它们的消息相同。
 
@@ -160,7 +160,9 @@ const monitor = await legacy.getAsync('monitor')
 
 ## 动态边界
 
-- `registerAsyncFactory` 的依赖元组必须是 readonly。`registerClass` 的元组可能选择异步键时也要使用 readonly。InferDI 只分类一次异步位置并保留元组引用；内联字面量会推导为 readonly。
+- 如果可选位置、可变长度的剩余元素或元组联合允许同步和异步两条路径，请用 `getAsync()` 解析类。伴随项的类型为 `Lazy<Class> | AsyncLazy<Class>`。如果元组的每个分支都有一个必填位置始终选择异步键，该类就一定是异步的。
+- 每个实际传入的位置依赖都必须是字符串或符号键。关闭 `exactOptionalPropertyTypes` 时，请用不同长度的元组联合表示省略，例如 `readonly [] | readonly ["db"]`。
+- `registerAsyncFactory` 的依赖元组必须是 readonly。`registerClass` 的元组可能选择异步键时也要使用 readonly。InferDI 在注册时记录依赖键的顺序。内联字面量会推导为 readonly。
 - 声明式循环和冷生命周期违规会在同步 preflight 阶段失败。Promise 边界之后通过捕获容器发起的调用属于动态图边，不在该分析内。
 - `AsyncLazy<T>` 延迟解析，但不提供重试、取消或回滚。
 - 后续依赖在 preflight 期间失败时，先启动的初始化会保留缓存和所有权状态。已经启动的异步 transient 可能继续运行，但没有 teardown handle。
@@ -189,3 +191,5 @@ container.get('database') // [!code error]
 const database = await container.getAsync('database')
 //    ^?
 ```
+
+带依赖元组的工厂所收到的解析器会按该次注册声明的依赖检查读取，包括 `await` 后的读取。通过另外捕获的容器发起的读取仍可作为 DI 操作进行检查。开发运行时不一定能确定读取来自哪次异步初始化。

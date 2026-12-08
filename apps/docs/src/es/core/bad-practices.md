@@ -1,55 +1,50 @@
 # Malas prácticas
 
-Después de cada llamada a `register*`, sigue usando la referencia que devolvió el método. Una referencia anterior conserva el tipo antiguo del grafo aunque apunte al mismo contenedor en runtime.
+Conserva el contenedor devuelto por cada registro y cada llamada a `.use()`. Una referencia anterior apunta al mismo objeto en ejecución, pero conserva un tipo de grafo anterior. Ejecuta la composición y la limpieza con `@inferdi/inferdi/development` para detectar los errores que el contenedor puede observar.
+
+<h6 id="stale-builder-references" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
 
 ## Reutilizar una referencia anterior
 
-Cada método `register*` modifica el contenedor y devuelve el mismo objeto con un tipo genérico ampliado. TypeScript amplía el tipo del valor devuelto, pero no cambia el tipo de las referencias creadas antes de la llamada.
+Cada registro actualiza el objeto y lo devuelve con un tipo de grafo más preciso. Aquí `base` conserva el tipo de un grafo vacío, así que el registro duplicado compila. El runtime de desarrollo lanza `KEY_COLLISION` antes de modificar el registro.
 
 ```ts
-class Consumer {
-  constructor(readonly dependency: number) {}
-}
+import { Container } from '@inferdi/inferdi/development'
 
 const base = new Container()
-const syncGraph = base
-  .registerValue('dependency', 1)
-  .registerClass('consumer', Consumer, ['dependency'])
-
-// Compila porque base todavía tiene el tipo Container<{}>.
-base.registerAsyncFactory('dependency', async () => 2, [])
-
-// TypeScript ve number, pero el nuevo registro proporciona Promise<number>.
-syncGraph.get('consumer').dependency
+const app = base.registerValue('port', 8080)
+base.registerValue('port', 8081) // [!code error]
 ```
-
-`base` y `syncGraph` apuntan al mismo objeto. La última llamada sobrescribe el registro de `dependency` en runtime, mientras que el tipo de `syncGraph` sigue describiendo el grafo síncrono original. Las clases registradas antes del reemplazo conservan su clasificación de dependencias.
 
 ## Por qué el compilador permite este código
 
-La comprobación de claves duplicadas usa las claves del tipo de grafo de la referencia actual. El tipo de `syncGraph` contiene `dependency`, por lo que registrarla de nuevo mediante `syncGraph` produce un error de tipos. El tipo de `base` sigue siendo `Container<{}>`, donde `keyof T` es `never`.
-
-TypeScript no actualiza los argumentos genéricos de todos los alias de un objeto mutable. Tampoco ofrece tipos lineales o afines que permitan marcar `base` como consumido después de un registro. InferDI no añade una consulta al registry en cada registro para rastrear referencias antiguas, ya que esa comprobación aumentaría el coste de los grafos construidos de forma correcta.
+TypeScript comprueba las claves a partir del tipo de grafo del receptor. El mismo registro duplicado en `app` daría un error de tipos porque el tipo ya incluye `port`. Cuando cambia un objeto mutable, TypeScript no actualiza los tipos de grafo de las demás referencias. Producción presupone un grafo válido, así que el resultado de un registro duplicado queda sin especificar.
 
 ## Conserva la última referencia devuelta
 
-Construye el grafo en una sola cadena y usa su resultado:
+```ts twoslash
+import { Container } from '@inferdi/inferdi'
 
-```ts
-const container = new Container()
-  .registerValue('dependency', 1)
-  .registerClass('consumer', Consumer, ['dependency'])
+const app = new Container()
+  .registerValue('port', 8080)
+  .registerFactory('serverUrl', (c) => `http://localhost:${c.get('port')}`, ['port'])
 
-container.get('consumer')
+app.get('serverUrl')
 ```
 
-No ignores el valor devuelto por `register*` ni continúes registrando mediante una referencia anterior. Un módulo también debe devolver el contenedor producido por su último registro. Consulta [Módulos](./modules).
+Usa el resultado de cada registro y de cada llamada a `.use()`. Dentro de un módulo, registra a través del `ModuleContainer` recibido y devuelve el resultado del último registro. Todas las ramas deben añadir las mismas claves de salida. Consulta [Módulos](./modules).
+
+Los scopes hijos existentes ven en ejecución las claves libres añadidas a un ancestro. Sus tipos siguen describiendo el grafo con el que se crearon y `.has()` solo devuelve un booleano de registro. Si el código necesita acceso tipado a la clave nueva, crea un scope desde la referencia refinada al padre.
 
 ## No uses `register*` como API de reemplazo
 
-Elige una sola implementación para cada clave al construir el grafo de producción. Usa control de flujo normal o `.use()` cuando la configuración seleccione una implementación.
+Elige las implementaciones durante la composición y registra cada clave una vez por rama. En desarrollo, las claves principales, las compañeras lazy y las entradas de scope ya suministradas pueden causar colisiones. Esto incluye un registro tardío en un ancestro si la clave ya está ocupada en un descendiente activo.
 
-Las pruebas pueden usar `.override()` antes de resolver el grafo si el reemplazo conserva el tiempo de vida, el modo lazy y el modo async originales. `.override()` no puede convertir un registro síncrono en un registro asíncrono declarativo. Consulta [Pruebas y overrides](./testing).
+Para fixtures de prueba, importa `Container` desde `@inferdi/inferdi/testing` y aplica `.override()` antes de resolver el grafo. Usa un valor compatible con el tipo original del servicio, incluida su envoltura lazy si corresponde. Una entrada local de `registerValue()` ya está en caché, así que pasa otro valor al construir el fixture. Consulta [Pruebas y sustituciones](./testing).
+
+## Tratar un valor Promise como un registro asíncrono
+
+Una Promise devuelta por una fábrica registrada con `registerFactory()` es el valor de un servicio síncrono. Un constructor que depende de él recibe la Promise misma. Para que InferDI espere a la inicialización antes de pasar el resultado a los dependientes, usa `registerAsyncFactory()` con dependencias explícitas y resuelve con `getAsync()`. Consulta [Dependencias asíncronas](./async-dependencies).
 
 ## Service locator en la lógica de negocio
 
@@ -69,7 +64,7 @@ class UserController {
 }
 ```
 
-Mantén las factorías que usan un resolver en la raíz de composición cuando el ensamblado las necesite.
+Declara las dependencias en las tuplas del constructor o de la fábrica. Si la composición necesita una fábrica con resolver, usa el que recibe el callback. Un contenedor capturado desde fuera puede resolver un servicio en otro scope de petición y oculta la dependencia al tipo de grafo.
 
 ## Scope de petición global
 
@@ -81,14 +76,15 @@ let currentScope = root.createScope({ request }) // [!code warning]
 async function handle(request: Request) {
   const scope = root.createScope({ request }) // [!code focus]
   try {
-    return await scope.getAsync('handler')
+    const handler = await scope.getAsync('handler')
+    return await handler.run()
   } finally {
     await scope.dispose()
   }
 }
 ```
 
-Los adaptadores de frameworks automatizan ese límite y conservan las mismas reglas de propiedad.
+Si un stream o una tarea en segundo plano usa servicios del scope después de que retorne el handler, mantén el scope abierto hasta que termine ese trabajo. Sigue el [ciclo de vida del adaptador](../adapters/) al transferir la limpieza a la aplicación.
 
 ## Borrar el tipo concreto del contenedor
 
@@ -102,18 +98,21 @@ const buildContainer = () => new Container() // [!code ++]
 type AppContainer = ReturnType<typeof buildContainer>
 ```
 
-Usa `ReturnType` para los aliases del contenedor y del scope de tu aplicación en vez de reconstruir sus argumentos genéricos.
+Aplica `ReturnType` a una función concreta de construcción o apertura de scopes. En un módulo con nombre, `satisfies Module<Requirements, Provides>` comprueba la interfaz pública y conserva los tipos inferidos necesarios para las sustituciones de prueba. Consulta [Módulos](./modules).
 
 ## Perder la propiedad
 
 Crear un scope sin una ruta de limpieza deja vivos sus servicios scoped. Limpia en el mismo límite del ciclo de vida donde lo creas:
 
 ```ts
-const scope = root.createScope({ request }) // [!code warning]
-return scope.get('handler').run()
-
-await using ownedScope = root.createScope({ request }) // [!code focus]
-return ownedScope.get('handler').run()
+async function handle(request: Request) {
+  const scope = root.createScope({ request }) // [!code --]
+  await using scope = root.createScope({ request }) // [!code ++]
+  const handler = await scope.getAsync('handler')
+  return await handler.run()
+}
 ```
 
-Si tu toolchain no admite `await using`, usa `try/finally` y `await scope.dispose()`. Los values, overrides, scope inputs y resultados transient siguen siendo propiedad del llamante y necesitan su propia política de limpieza.
+Si los servicios que posee el scope pueden inicializarse o liberarse de forma asíncrona, usa `await using` o `try/finally` con `await scope.dispose()`. El código que abrió el scope inicia la liberación al terminar el trabajo. Una fábrica o un método de liberación que espere el cierre de su propio contenedor puede provocar un interbloqueo.
+
+Al apagar la aplicación, cierra cada scope hijo antes que sus ancestros. Cerrar el padre deja a cada hijo a cargo de sus propios recursos. Iniciar una resolución en esa rama incumple el contrato, incluso para servicios del hijo ya en caché. Un recurso desechable creado por una fábrica o clase solo puede tener un propietario de caché. Los valores, sustituciones, entradas de scope y resultados transient siguen siendo propiedad del llamante. Consulta [Scopes y liberación](./scopes).

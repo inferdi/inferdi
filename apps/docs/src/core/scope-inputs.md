@@ -160,11 +160,10 @@ function resolveAny<
 
 ## Input Contract
 
-- Declarations require finite, required string or symbol keys. Optional keys, numeric keys, `__proto__`, broad index signatures, and unions with different key sets are rejected.
+- Declarations require finite, required string or symbol keys. Optional keys, numeric keys, index signatures, including template patterns such as ``req-${string}``, and unions with different key sets are rejected.
 - A required property with value `undefined` counts as provided. InferDI tracks property presence, not truthiness.
 - `createScope(inputs)` takes a shallow snapshot of enumerable own string and symbol properties. Getters and Proxy traps run during that copy, so pass a passive data record.
-- The input schema exists only in TypeScript. JavaScript, `any`, or a cast can add unknown keys or shadow a registration in the child cache.
-- `{fast: true}` supports input refinement but keeps its fixed-graph rule: finish registration before the first `.get()` or `.createScope()`.
+- Use `createScope(inputs)` outside module callbacks. Supplied values must fit every possible graph branch, and each supplied key must be missing in all of them. The runtime rejects input keys that already have a visible registration, including ones added through a different builder reference. The schema is type-only, so JavaScript, `any`, and casts can still supply undeclared keys or incorrect values.
 
 See [Scopes and Disposal](./scopes) for ownership rules and [Async Dependencies](./async-dependencies) for async services that depend on scope inputs.
 

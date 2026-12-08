@@ -1,6 +1,6 @@
 # Scopes y liberación de recursos
 
-Un scope acota el tiempo de vida de los servicios locales a una petición a una sola unidad de trabajo. Un scope hijo hereda cada registro del padre, pero cachea sus propias instancias con scope y es dueño de su limpieza, de modo que el scope creado para una petición nunca comparte estado con otra ni sobrevive a ella.
+Un scope da a una unidad de trabajo su propia caché de servicios scoped. Hereda los registros y las entradas suministradas por sus ancestros. Cada scope libera los recursos de su caché en su propio límite de ciclo de vida.
 
 ```ts
 const root = new Container()
@@ -10,13 +10,15 @@ const root = new Container()
 
 async function handle(request: Request) {
   await using scope = root.createScope({ request })
-  return scope.get('handler').run()
+  return await scope.get('handler').run()
 }
 ```
 
 `db` es un singleton del root. La petición es una entrada externa que sigue perteneciendo a la aplicación, mientras que el scope crea y libera `handler`.
 
-Los registros `scoped` pertenecen a scopes hijos. Con `fast: false` (el valor predeterminado), resolver uno desde el root lanza `Scoped "key" cannot be resolved from the root container. Use createScope().` Resuelve la clave desde el contenedor que devuelve `createScope()`. `fast: true` omite esta comprobación en runtime.
+Resuelve los servicios `scoped` en el scope hijo que devuelve `createScope()`. Desarrollo informa de una lectura desde la raíz con `SCOPE_REQUIRED`. Un scope padre o intermedio aún puede registrar una clave libre mientras existan sus descendientes.
+
+El runtime de desarrollo rechaza las colisiones con registros existentes o entradas de scope ya suministradas, incluidas las provocadas por un registro posterior en un ancestro. Producción presupone un grafo válido.
 
 ## Entradas de scope
 
@@ -46,7 +48,7 @@ La propiedad depende del tipo de registro, no solo del código que llamó al con
 | Valor de `.override()` | La aplicación o el fixture de prueba |
 | Entrada de scope | El código que abre el scope |
 
-`root.dispose()` no cascadea hacia los scopes hijos ya creados. Libera los scopes en su propio límite de ciclo de vida.
+Resuelve mientras el scope y todos sus ancestros estén abiertos. Desarrollo diagnostica lecturas a través de una rama cerrada, incluso desde caché. Cerrar un ancestro no cierra sus descendientes ni cancela una inicialización ya empezada. Cierra los hijos en su propio límite y, cuando se pueda, antes que sus ancestros.
 
 ## Gestión nativa de recursos
 
@@ -59,12 +61,20 @@ await using asyncScope = root.createScope()
 
 Usa `await using` o `await container.dispose()` cuando algún recurso propio pueda ser asíncrono.
 
+La liberación síncrona usa `Symbol.dispose` y `.dispose()`. Los métodos exclusivamente asíncronos requieren liberación asíncrona.
+
 ## Protocolo de liberación
 
-Las instancias propias se liberan en orden inverso al de creación. El contenedor sondea:
+La liberación asíncrona libera las instancias propias en orden inverso al de creación y comprueba los métodos en este orden.
 
 1. `Symbol.asyncDispose`
 2. `Symbol.dispose`
 3. `.dispose()`
 
 Si fallan varios liberadores, InferDI los recopila en un `AggregateError` para que una limpieza fallida no impida cerrar los recursos posteriores.
+
+La liberación asíncrona observa todas las inicializaciones en caché antes de esperarlas. Una vez terminadas, libera los recursos en orden inverso al de su primera incorporación. Cada recurso con alias se libera una sola vez.
+
+Inicia la liberación al final del ciclo de vida del contenedor. `dispose()` rechaza llamadas desde la parte síncrona de la creación de un servicio en caché o de su liberación. También rechaza la devolución directa de la promesa de liberación activa del contenedor. `[Symbol.dispose]()` lanza un error durante la creación síncrona en un contenedor abierto. Si un callback espera su propia liberación después de un límite asíncrono, puede producirse un interbloqueo.
+
+La liberación asíncrona es local e idempotente. Las llamadas concurrentes comparten la Promise en curso. Cada recurso desechable tiene un único propietario de caché. Dentro de ese propietario, los alias se liberan una vez, en orden inverso a la primera creación.

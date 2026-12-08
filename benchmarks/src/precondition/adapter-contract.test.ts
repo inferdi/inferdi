@@ -215,8 +215,8 @@ describe('balanced subject order', () => {
     for (let round = 1; round <= subjects.length; round++) {
       const names = orderSubjects(round).map((subject) => subject.name)
       if (
-        names.indexOf(SUBJECT_NAMES.inferdiDefault) <
-        names.indexOf(SUBJECT_NAMES.inferdiFast)
+        names.indexOf(SUBJECT_NAMES.inferdiProduction) <
+        names.indexOf(SUBJECT_NAMES.inferdiDevelopment)
       ) checkedBeforeFast++
       else fastBeforeChecked++
     }

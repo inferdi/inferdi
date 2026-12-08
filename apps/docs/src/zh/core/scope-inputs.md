@@ -160,11 +160,10 @@ function resolveAny<
 
 ## 输入契约
 
-- 声明必须使用有限且必填的 string 或 symbol 键。可选键、数字键、`__proto__`、宽泛索引签名以及键集合不同的联合类型会被拒绝。
+- 声明必须使用有限且必填的 string 或 symbol 键。可选键、数字键、索引签名（包括 ``req-${string}`` 这样的模板字面量模式）以及键集合不同的联合类型会被拒绝。
 - 值为 `undefined` 的必填属性仍算已提供。InferDI 检查属性是否存在，不检查真假值。
 - `createScope(inputs)` 对可枚举的自有 string 和 symbol 属性做浅拷贝。复制过程会执行 getter 和 Proxy trap，请传入普通数据对象。
-- 输入 schema 只存在于 TypeScript。JavaScript、`any` 或类型断言可以加入未知键，也可以覆盖子容器缓存中的注册。
-- `{fast: true}` 支持逐步提供输入，但仍要求依赖图固定：在第一次 `.get()` 或 `.createScope()` 前完成注册。
+- 在模块回调之外调用 `createScope(inputs)`。传入的值必须适用于依赖图的所有可能分支，且传入的键在每个分支中都尚未提供。如果某个输入键已有可见注册，开发运行时会拒绝它，即使该注册是通过另一个构建器引用添加的。输入约定只存在于 TypeScript 中。JavaScript、`any` 和类型断言仍可传入未知的键或类型不正确的值。
 
 所有权规则见[作用域与资源释放](./scopes)，依赖作用域输入的异步服务见[异步依赖](./async-dependencies)。
 

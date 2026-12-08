@@ -5,6 +5,8 @@
     "types": ["react"],
     "module": "ESNext",
     "moduleResolution": "Bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
     "paths": {
       "@inferdi/inferdi": ["../inferdi/src/index.ts"]
     },

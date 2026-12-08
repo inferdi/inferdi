@@ -2,6 +2,26 @@
 
 InferDI documente les changements incompatibles par version majeure. La référence reste [`packages/inferdi/MIGRATION.md`](https://github.com/inferdi/inferdi/blob/main/packages/inferdi/MIGRATION.md) ; cette page résume le parcours de mise à niveau actuel.
 
+## Migration vers la version 7.0
+
+Supprime les arguments du constructeur et les imports de `ContainerOptions`. Pour les tests qui utilisent `.override()`, importe le conteneur depuis `@inferdi/inferdi/testing`. Les deux runtimes conservent la chaîne des parents et permettent d’ajouter des clés libres après la création d’un enfant.
+
+Voir [Développement et production](../guide/runtime-selection) pour un exemple et les étapes de vérification du build.
+
+Avec npm, `@inferdi/inferdi` sélectionne le runtime de développement lorsque le chargeur active la condition `development`. Sinon, il charge le runtime de production. Les déclarations de la racine exposent la même API applicative dans les deux cas. La racine JSR utilise la production.
+
+Mets à jour tous les paquets `@inferdi/*` installés de 6.1.1 à 7.0.0 ensemble.
+
+- `.override()` vérifie la valeur de remplacement par rapport au type de service de chaque clé possible. Affine le type de la clé avant de choisir une valeur propre au service. Si une fonction relaie une union de tuples clé-valeur, affine le type du tuple à partir du premier élément. [Tests et substitutions](../core/testing)
+- Applique les remplacements de test et fournis les entrées de scope sur le graphe entièrement typé, en dehors des callbacks de `.use()`. Utilise des clés littérales finies ou des symboles uniques. Si les branches enregistrent des types différents pour une même clé, applique le remplacement dans la branche concrète.
+- Enregistrer une clé de type union, large ou à motif réserve tous ses candidats. Gardez une clé fixe pour choisir une implémentation. Pour un ensemble fini de noms, affinez le type avant l’enregistrement et renvoyez une fonction de lecture depuis la branche choisie. Placez les noms arbitraires dans un registre propre à l’application. Déclarez les sorties possibles du module dans le troisième paramètre de type de `Module`. [API](./api)
+- `.has()` renvoie un booléen. Compare les clés dynamiques aux clés du graphe avant `.get()` ou `.getAsync()`. Toutes les branches de `.use()` doivent ajouter les mêmes clés.
+- `new Container()` démarre avec un graphe vide. Construis le graphe avec les méthodes d’enregistrement et utilise `Container<Graph>` pour décrire un conteneur déjà configuré. Chaque dépendance positionnelle présente doit être une clé de type string ou symbol. Si `exactOptionalPropertyTypes` est désactivé, représente les omissions par une union de longueurs de tuples, par exemple `readonly [] | readonly ["db"]`.
+- Remplace `.use<OutputMap>(fn)` par `.use(fn)` ou `.use<typeof fn>(fn)`. La forme explicite `.use<Requirements, Provides, PossibleKeys>(fn)` reste disponible. Enregistre les services via la vue `ModuleContainer` et renvoie cette même vue de façon synchrone. Le développement signale `MODULE_RESULT` si le callback renvoie un autre objet. Les enregistrements déjà effectués restent en place. Le callback peut seulement exiger des propriétés disponibles sur `ModuleContainer`. [Modules](../core/modules)
+- `Spec` désigne désormais une entrée synchrone du graphe. Utilise `Spec` ou ajoute `readonly async: false` à une entrée synchrone écrite à la main. Garde `AsyncSpec` pour les entrées asynchrones déclaratives et utilise `getAsync()` pour les clés de mode mixte.
+- Remplace `AppDI.createScope()` par `inferdiReactScope(AppDI, {createScope: (parent) => parent.createScope()})` depuis `@inferdi/react/scopes`. Si `setupScope` servait à initialiser les services de façon asynchrone, utilise des services asynchrones déclarés avec Suspense. Si le scope doit être prêt avant d’être utilisé, crée-le et prépare-le dans l’application, puis passe-le à `Provider`. L’application se charge alors de le libérer. Pour remplacer `disposeScope`, utilise les protocoles de libération du conteneur ou gère la libération dans l’application. Le callback facultatif `onDisposeError` doit renvoyer `undefined` de façon synchrone.
+- Les callbacks de préparation de Hono et Koa lisent le scope déjà exposé. Les deux adaptateurs refusent un type de clé incompatible lorsqu’il est connu au moment de leur appel. Une clé déclarée uniquement sur l’application est vérifiée à l’exécution de la requête. Utilise une clé distincte, par exemple `requestScope`, pour conserver le `di` amont.
+
 ## Migration vers 6.0
 
 Ce résumé part de la version stable `5.0.7`. Mets tous les paquets `@inferdi/*` installés à jour vers `6.0.0` ; les adaptateurs exigent `@inferdi/inferdi@^6.0.0`.
@@ -10,6 +30,7 @@ Ce résumé part de la version stable `5.0.7`. Mets tous les paquets `@inferdi/*
 - La v5 stable n’avait pas de surcharge `registerFactory` avec `deps`. La v6 ajoute `registerFactory(key, factory, deps, ...)`. Seuls les utilisateurs de la préversion v6 `registerFactory(key, deps, factory, ...)` doivent réordonner les arguments. Un compagnon de fabrique synchrone exige une durée de vie explicite, y compris `'singleton'`.
 - Remplace `{strict: false}` de v5 par `{fast: true}`, et `{strict: true}` par le mode par défaut ou `{fast: false}`. La polarité du booléen est inversée. L’option de préversion `mode` a été supprimée.
 - `Module<TRequirements, TProvides>` accepte et conserve les enregistrements supplémentaires, vérifie exactement les exigences et refuse les collisions de sorties. `new Container(parent)` n’est plus public ; utilise `createScope()`.
+- Si le callback est typé explicitement, utilise `ModuleContainer<Requirements>` pour le paramètre ou annote la fonction avec `Module<Requirements, Provides>`.
 - L’enregistrement refuse tout type de clé pouvant recouper une clé principale ou différée existante. Affine les clés larges ou unions vers un membre nouveau ; utilise `.override()` pour un remplacement volontaire.
 - La v6 ajoute les entrées de scope uniquement typées via `declareScopeInputs<Inputs>()` et `createScope(inputs)`. Les scopes sans argument conservent leur comportement v5.
 - La v6 ajoute `registerAsyncFactory`, `AsyncSpec` et `getAsync()` pour les dépendances asynchrones déclaratives. Un `registerFactory` de valeur promesse reste synchrone dans le graphe et se résout avec `get()`.
@@ -187,7 +208,8 @@ Tous les paquets InferDI publiés partagent la même version :
 - [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)
 - [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)
 - [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express)
-- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)
+- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) (Elysia `^1.4.20`)
+- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `2.0.0-rc.7`)
 - [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)
 
 Lors d’une mise à niveau, garde les adaptateurs et [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) sur la même version majeure.
@@ -197,7 +219,7 @@ Lors d’une mise à niveau, garde les adaptateurs et [`@inferdi/inferdi`](https
 1. Lis les notes de chaque version majeure traversée.
 2. Mets à jour ensemble [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) et tous les adaptateurs installés.
 3. Exécute les tests de types ou `tsc --noEmit` pour détecter les changements du graphe.
-4. Exécute les tests à l’exécution avec le contrat vérifié par défaut.
+4. Teste le cycle de vie en développement, puis vérifie le même graphe valide en production.
 5. Vérifie la responsabilité des scopes si tu utilises `skipInferdiDispose`, `autoDispose: false` ou un `disposeScope` personnalisé.
 
 ## Limites stables

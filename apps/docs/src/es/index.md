@@ -1,6 +1,6 @@
 ---
 layout: home
-description: "Contenedor de DI sin dependencias en runtime ni decoradores, con grafos, tiempos de vida y scopes comprobados por TypeScript."
+description: "TypeScript comprueba el ensamblaje, el runtime de desarrollo diagnostica las infracciones y producción ejecuta el mismo grafo con un runtime más pequeño."
 ---
 
 <script setup>
@@ -9,7 +9,7 @@ import HomeShowcase from '../../.vitepress/theme/HomeShowcase.vue'
 
 <HomeShowcase locale="es" />
 
-## TypeScript ve el grafo completo
+## TypeScript comprueba el grafo de dependencias {#typescript-ve-el-grafo-completo}
 
 Cada registro devuelve un tipo de contenedor nuevo que guarda su clave, valor, tiempo de vida, enlace asíncrono y requisitos de scope.
 
@@ -54,7 +54,8 @@ const users = container.get('users')
   <a href="/es/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>Variables de contexto tipadas para Workers, Bun y Node.</span></a>
   <a href="/es/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>Scopes de petición que siguen el ciclo del middleware.</span></a>
   <a href="/es/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>Scopes de petición tipados para middleware y rutas.</span></a>
-  <a href="/es/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Tipos de ruta llevados hasta los servicios de petición.</span></a>
+  <a href="/es/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Scopes de petición para Elysia ^1.4.20 con inicialización tras la validación.</span></a>
+  <a href="/es/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Scopes de petición tras la validación en Elysia 2.0.0-rc.7.</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

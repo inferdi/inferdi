@@ -46,13 +46,45 @@ const inputRoot = new Container()
     'scoped'
   )
 
+declare const union: 'left' | 'right'
+declare const wide: string
+declare const pattern: `scope:${number}`
+
 describe('@inferdi/koa types', () => {
+  it('only guarantees the selected dynamic slot after narrowing', () => {
+    expectTypeOf<InferdiKoaState<RequestContainer, typeof union>['left']>()
+      .toEqualTypeOf<RequestContainer | undefined>()
+    expectTypeOf<InferdiKoaState<RequestContainer, typeof wide>['anything']>()
+      .toEqualTypeOf<RequestContainer | undefined>()
+    expectTypeOf<InferdiKoaState<RequestContainer, typeof pattern>['scope:1']>()
+      .toEqualTypeOf<RequestContainer | undefined>()
+    new Koa().use(inferdiKoa({container: root, key: union})).use(ctx => {
+      expectTypeOf(ctx.state.left).toEqualTypeOf<RequestContainer | undefined>()
+      expectTypeOf(ctx.state.right).toEqualTypeOf<RequestContainer | undefined>()
+      // @ts-expect-error a union key installs only one slot
+      ctx.state.left.get('users')
+    })
+    new Koa<{}>().use(inferdiKoa<RootContainer, {}, DefaultContext, string>({container: root, key: wide})).use(ctx => {
+      expectTypeOf(ctx.state.anything).toEqualTypeOf<RequestContainer | undefined>()
+    })
+    new Koa().use(inferdiKoa({container: root, key: pattern})).use(ctx => {
+      expectTypeOf(ctx.state['scope:1']).toEqualTypeOf<RequestContainer | undefined>()
+    })
+  })
+
   it('keeps the default createScope path in the unrefined type-state', () => {
     const scope = inputRoot.createScope()
 
     expectTypeOf<InferdiScopeOf<typeof inputRoot>>().toEqualTypeOf<typeof scope>()
     // @ts-expect-error — default adapter scope creation provides no inputs
     scope.getAsync('inputUsers')
+  })
+
+  it('requires a factory when options promise a refined scope', () => {
+    const refined = inputRoot.createScope({requestInput: new RequestContext()})
+    // @ts-expect-error the zero-argument factory does not provision requestInput
+    const options: InferdiKoaOptions<typeof inputRoot, {}, {}, 'di', typeof refined> = {container: inputRoot}
+    void options
   })
 
   it('infers a refined scope from the custom createScope hook', () => {
@@ -124,6 +156,45 @@ describe('@inferdi/koa types', () => {
         UpstreamContext
       >
     >()
+  })
+
+  it('replaces the upstream slot in setup while preserving other state and context', () => {
+    type State = {scope: string; user: {id: string}}
+    type Context = {traceId: string}
+    const options = {
+      container: root,
+      key: 'scope',
+      createScope(parent, ctx) {
+        expectTypeOf(ctx.state.scope).toEqualTypeOf<string>()
+        return parent.createScope()
+      },
+      setupScope(scope, ctx) {
+        expectTypeOf(ctx.state.scope).toEqualTypeOf<typeof scope>()
+        expectTypeOf(ctx.state.user.id).toEqualTypeOf<string>()
+        expectTypeOf(ctx.traceId).toEqualTypeOf<string>()
+        // @ts-expect-error the upstream string has been replaced
+        ctx.state.scope.toUpperCase()
+      }
+    } satisfies InferdiKoaOptions<RootContainer, State, Context, 'scope'>
+    // @ts-expect-error an explicitly known string slot cannot accept a scope
+    inferdiKoa<RootContainer, State, Context, 'scope'>(options)
+  })
+
+  it('preserves branch-specific state fields after exposing the scope', () => {
+    type State =
+      | {di?: InferdiScope; kind: 'user'; userId: string}
+      | {di?: InferdiScope; kind: 'guest'; guestId: number}
+    inferdiKoa<RootContainer, State>({
+      container: root,
+      setupScope(scope, ctx) {
+        expectTypeOf(ctx.state.di).toEqualTypeOf<typeof scope>()
+        if (ctx.state.kind === 'user') {
+          expectTypeOf(ctx.state.userId).toEqualTypeOf<string>()
+        } else {
+          expectTypeOf(ctx.state.guestId).toEqualTypeOf<number>()
+        }
+      }
+    })
   })
 
   it('types handlers through Koa use inference', () => {
@@ -213,6 +284,36 @@ describe('@inferdi/koa types', () => {
       })
 
     void app
+  })
+
+  it('leaves conflicts declared only on the Koa application to the runtime check', () => {
+    new Koa<{di: string}>()
+      .use(inferdiKoa({container: root}))
+      .use((ctx) => {
+        expectTypeOf(ctx.state.di.toUpperCase()).toEqualTypeOf<string>()
+      })
+    new Koa<{requestScope: string}>()
+      .use(inferdiKoa({container: root, key: 'requestScope'}))
+      .use((ctx) => { ctx.body = ctx.state.requestScope.toUpperCase() })
+
+    // @ts-expect-error the explicitly known default slot has an incompatible type
+    inferdiKoa<RootContainer, {di: string}>({container: root})
+    // @ts-expect-error the explicitly known custom slot has an incompatible type
+    inferdiKoa<RootContainer, {requestScope: string}, {}, 'requestScope'>({container: root, key: 'requestScope'})
+    inferdiKoa<RootContainer, {di: InferdiScope}>({container: root})
+  })
+
+  it('infers a refined scope with a separate literal key alongside an upstream di', () => {
+    new Koa<{di: string}>()
+      .use(inferdiKoa({
+        container: inputRoot,
+        key: 'requestScope',
+        createScope: (parent) => parent.createScope({requestInput: new RequestContext()})
+      }))
+      .use((ctx) => {
+        expectTypeOf(ctx.state.di).toEqualTypeOf<string>()
+        expectTypeOf(ctx.state.requestScope.getAsync('inputUsers')).toEqualTypeOf<Promise<InputUserService>>()
+      })
   })
 
   it('does not expose di before middleware or user state typing', () => {

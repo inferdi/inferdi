@@ -104,8 +104,8 @@ try {
     artifact: {
       mode: artifact,
       entry: artifact === 'production'
-        ? '../packages/inferdi/dist/index.js'
-        : '../packages/inferdi/src/index.ts'
+        ? '../packages/inferdi/dist/production.js'
+        : '../packages/inferdi/src/production.ts'
     },
     git: {
       commit: capture('git', ['rev-parse', 'HEAD'], repositoryRoot),

@@ -1,128 +1,121 @@
 export const homeCopy = {
   "en": {
-    "eyebrow": "Next-generation dependency injection for TypeScript",
+    "eyebrow": "Dependency injection for TypeScript",
     "headline": "Catch wiring errors",
     "accent": "before you run",
-    "intro": "Compiler-checked dependency graphs. Fast resolution. A runtime under 3 KiB. Your business logic stays ordinary TypeScript",
+    "intro": "TypeScript checks the wiring, development diagnoses DI violations, and production runs the same graph with a smaller runtime.",
     "start": "Get started",
     "see": "See performance",
     "metrics": [
-      "gzip runtime",
-      "cached resolve",
+      "production runtime, gzip",
+      "production singleton lookup",
       "runtime dependencies"
     ],
-    "measurement": "Default mode · hot singleton · median · Aug 17, 2026",
     "results": "Methodology and full results",
     "performance": "Fast by design",
-    "performanceIntro": "A cached resolve starts with one Map.get(). The default contract keeps runtime checks on cold resolution.",
-    "chartNote": "Medians from the recorded eight-round production benchmark. Container overhead, not application throughput."
+    "performanceIntro": "Production returns local cache hits with one Map.get(). Development can diagnose violations even on cached reads.",
+    "chartNote": "Medians from eight rounds of isolated container operations with both runtimes."
   },
   "ru": {
-    "eyebrow": "Внедрение зависимостей нового поколения для TypeScript",
+    "eyebrow": "Внедрение зависимостей для TypeScript",
     "headline": "Находите ошибки в зависимостях",
     "accent": "ещё до запуска",
-    "intro": "Компилятор проверяет граф зависимостей. Контейнер быстро получает сервисы и занимает меньше 3 KiB после gzip. Бизнес-логика остаётся обычным кодом TypeScript.",
+    "intro": "TypeScript проверяет связи, development помогает найти нарушения DI-контракта при запуске, а production выполняет тот же граф с компактным рантаймом.",
     "start": "Быстрый старт",
     "see": "Производительность",
     "metrics": [
-      "размер после gzip",
-      "получение из кэша",
+      "размер production после gzip",
+      "чтение singleton в production",
       "внешних зависимостей"
     ],
-    "measurement": "Режим по умолчанию · singleton из кэша · медиана · 17.08.2026",
     "results": "Методика и полные результаты",
     "performance": "Как устроено быстрое получение сервисов",
-    "performanceIntro": "Получение из кэша начинается с одного Map.get(). При первом создании сервиса режим по умолчанию сохраняет проверки во время выполнения.",
-    "chartNote": "Медианы восьми раундов бенчмарка на готовой production-сборке. Измеряются накладные расходы контейнера, а не пропускная способность приложения."
+    "performanceIntro": "Production возвращает значение из локального кэша после одного Map.get(). Development проверяет даже обращения к кэшу.",
+    "chartNote": "Медианы восьми раундов замеров отдельных операций контейнера с development и production."
   },
   "zh": {
-    "eyebrow": "面向 TypeScript 的新一代依赖注入",
+    "eyebrow": "面向 TypeScript 的依赖注入",
     "headline": "依赖连接错误，",
     "accent": "运行前就发现。",
-    "intro": "编译器检查依赖图，快速解析依赖，运行时小于 3 KiB。业务逻辑仍是普通 TypeScript。",
+    "intro": "TypeScript 检查依赖连接，开发运行时诊断执行中的违规操作，生产运行时用更小的实现执行同一份依赖图。",
     "start": "快速开始",
     "see": "查看性能",
     "metrics": [
-      "gzip 运行时大小",
-      "缓存解析",
+      "生产运行时 gzip 大小",
+      "生产单例缓存读取",
       "运行时依赖"
     ],
-    "measurement": "默认模式 · 热单例 · 中位数 · 2026-08-17",
     "results": "方法与完整结果",
     "performance": "快，源于设计。",
-    "performanceIntro": "缓存解析从一次 Map.get() 开始。默认模式保留冷解析时的运行时检查。",
-    "chartNote": "记录的八轮生产构建基准测试中位数。衡量容器开销，而非应用吞吐量。"
+    "performanceIntro": "生产运行时只需一次 Map.get() 就能返回命中的本地缓存值。开发运行时也会诊断缓存读取。",
+    "chartNote": "八轮独立容器操作的中位数，包含开发和生产运行时。"
   },
   "ja": {
-    "eyebrow": "TypeScript のための次世代 Dependency Injection",
+    "eyebrow": "TypeScript のための依存性注入",
     "headline": "依存関係の接続ミスを、",
     "accent": "実行前に発見。",
-    "intro": "コンパイラーが依存グラフを検証。高速な解決と 3 KiB 未満のランタイム。ビジネスロジックは通常の TypeScript のまま。",
+    "intro": "TypeScript が依存関係を検証し、開発ランタイムが実行時の契約違反を診断します。本番では同じグラフを小さなランタイムで実行します。",
     "start": "はじめる",
     "see": "パフォーマンスを見る",
     "metrics": [
-      "gzip ランタイム",
-      "キャッシュからの解決",
+      "本番ランタイムの gzip サイズ",
+      "本番の singleton キャッシュ取得",
       "ランタイム依存"
     ],
-    "measurement": "デフォルトモード · ホットシングルトン · 中央値 · 2026-08-17",
     "results": "測定方法と全結果",
     "performance": "速さを生む設計。",
-    "performanceIntro": "キャッシュからの解決は 1 回の Map.get() から始まります。デフォルトではコールド解決時のランタイムチェックも維持します。",
-    "chartNote": "記録された本番ビルドの 8 ラウンドのベンチマーク中央値。アプリ全体のスループットではなく、コンテナーのオーバーヘッドを測定しています。"
+    "performanceIntro": "本番でローカルキャッシュにヒットすると、1 回の Map.get() で値を返します。開発ではキャッシュの読み取りも診断します。",
+    "chartNote": "独立したコンテナー操作を 8 ラウンド測定した中央値です。開発と本番の結果を含みます。"
   },
   "es": {
-    "eyebrow": "Inyección de dependencias de nueva generación para TypeScript",
+    "eyebrow": "Inyección de dependencias para TypeScript",
     "headline": "Detecta errores de conexión",
     "accent": "antes de ejecutar.",
-    "intro": "Grafos de dependencias verificados por el compilador. Resolución rápida. Un runtime de menos de 3 KiB. Tu lógica de negocio sigue siendo TypeScript normal.",
+    "intro": "TypeScript comprueba el ensamblaje, el runtime de desarrollo diagnostica las infracciones y producción ejecuta el mismo grafo con un runtime más pequeño.",
     "start": "Primeros pasos",
     "see": "Ver rendimiento",
     "metrics": [
-      "runtime con gzip",
-      "resolución en caché",
+      "runtime de producción con gzip",
+      "singleton en caché en producción",
       "dependencias de runtime"
     ],
-    "measurement": "Modo predeterminado · singleton en caliente · mediana · 17-08-2026",
     "results": "Metodología y resultados completos",
     "performance": "Rápido por diseño.",
-    "performanceIntro": "Una resolución en caché empieza con un Map.get(). El modo predeterminado conserva las comprobaciones en runtime para la resolución en frío.",
-    "chartNote": "Medianas del benchmark registrado de ocho rondas con build de producción. Mide el coste del contenedor, no el rendimiento total de la aplicación."
+    "performanceIntro": "Producción devuelve un acierto de caché local con un solo Map.get(). Desarrollo también diagnostica las lecturas en caché.",
+    "chartNote": "Medianas de ocho rondas de operaciones aisladas del contenedor, con ambos runtimes."
   },
   "de": {
-    "eyebrow": "Dependency Injection der nächsten Generation für TypeScript",
+    "eyebrow": "Dependency Injection für TypeScript",
     "headline": "Fehler in Abhängigkeiten erkennen",
     "accent": "bevor der Code läuft",
-    "intro": "Der Compiler prüft den Graphen. Die Auflösung ist schnell, die Laufzeit bleibt unter 3 KiB. Deine Geschäftslogik bleibt gewöhnlicher TypeScript-Code.",
+    "intro": "TypeScript prüft die Verdrahtung, die Entwicklungslaufzeit diagnostiziert Vertragsverletzungen und in Produktion läuft derselbe Graph mit einer kompakteren Laufzeit.",
     "start": "Loslegen",
     "see": "Performance ansehen",
     "metrics": [
-      "Laufzeit mit gzip",
-      "Auflösung aus dem Cache",
+      "Produktionslaufzeit mit gzip",
+      "Singleton-Cache-Zugriff in Produktion",
       "Laufzeitabhängigkeiten"
     ],
-    "measurement": "Standardmodus · warmer Singleton · Median · 17.08.2026",
     "results": "Messverfahren und vollständige Ergebnisse",
     "performance": "Auf schnelle Auflösung ausgelegt",
-    "performanceIntro": "Eine Auflösung aus dem Cache beginnt mit einem Map.get(). Bei kalter Auflösung behält der Standardmodus die Laufzeitprüfungen bei.",
-    "chartNote": "Mediane des aufgezeichneten Produktionsbenchmarks mit acht Runden. Gemessen wird der Containeraufwand, nicht der Durchsatz der Anwendung."
+    "performanceIntro": "Die Produktionslaufzeit gibt lokale Cache-Treffer nach einem Map.get() zurück. Die Entwicklungslaufzeit prüft auch Cache-Zugriffe.",
+    "chartNote": "Mediane aus acht Runden isolierter Containeroperationen mit beiden Laufzeiten."
   },
   "fr": {
-    "eyebrow": "L’injection de dépendances nouvelle génération pour TypeScript",
+    "eyebrow": "Injection de dépendances pour TypeScript",
     "headline": "Détecte les erreurs d’assemblage",
     "accent": "avant l’exécution",
-    "intro": "Des graphes vérifiés par le compilateur. Une résolution rapide. Un runtime de moins de 3 KiB. Ta logique métier reste du TypeScript ordinaire.",
+    "intro": "TypeScript vérifie l’assemblage, le runtime de développement diagnostique les violations du contrat DI, et la production exécute le même graphe avec un runtime plus compact.",
     "start": "Commencer",
     "see": "Voir les performances",
     "metrics": [
-      "runtime avec gzip",
-      "résolution en cache",
+      "runtime de production avec gzip",
+      "singleton en cache en production",
       "dépendances à l’exécution"
     ],
-    "measurement": "Mode par défaut · singleton en cache · médiane · 17 août 2026",
     "results": "Méthode et résultats complets",
     "performance": "Conçu pour résoudre rapidement",
-    "performanceIntro": "Une résolution en cache commence par un seul Map.get(). Le mode par défaut conserve les vérifications à l’exécution lors d’une résolution à froid.",
-    "chartNote": "Médianes du benchmark de production enregistré sur huit tours. Il mesure le coût du conteneur, pas le débit de l’application."
+    "performanceIntro": "En production, un seul Map.get() suffit quand la valeur est dans le cache local. En développement, les lectures en cache sont aussi vérifiées.",
+    "chartNote": "Médianes de huit tours d’opérations isolées du conteneur, pour les deux runtimes."
   }
 }

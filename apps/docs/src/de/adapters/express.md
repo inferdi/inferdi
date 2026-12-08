@@ -5,12 +5,13 @@
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/express express
-pnpm add -D @types/express
+pnpm add @inferdi/inferdi @inferdi/express express@^5
+pnpm add -D @types/express@^5
 ```
 
 ```ts
 import express from 'express'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
 import { inferdiExpress } from '@inferdi/express'
 ```
@@ -20,8 +21,8 @@ import { inferdiExpress } from '@inferdi/express'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
-  ip?: string
+  userId?: string | undefined
+  ip?: string | undefined
 }
 
 class Users {
@@ -52,7 +53,7 @@ const app = express()
 app.use(inferdiExpress({
   container: root,
   createScope: (_root, req) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: req.get('x-user-id') || undefined,
     ip: req.ip
   })
@@ -111,3 +112,4 @@ Anders als die übrigen Adapter kann Express die Freigabe eines übersprungenen 
 
 Ein Aufruf von `skipInferdiDispose(req)` gilt für jede InferDI-Middleware-Instanz derselben Anfrage. Die Anwendung muss alle Scopes behalten und freigeben; `req.di` enthält nur den von der letzten Middleware zugewiesenen Scope.
 
+Schlägt das Setup fehl, stellt Express den vorherigen Wert von `req.di` wieder her. Routing-Signale werden als `Error` weitergegeben und behalten den ursprünglichen Wert in `cause`. Freigabe-Hooks mit gemeinsamem `req.di` laufen nacheinander. Jeder sieht bis zu seinem Abschluss seinen eigenen Scope.

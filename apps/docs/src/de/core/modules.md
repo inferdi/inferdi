@@ -16,6 +16,29 @@ const appContainer = new Container()
 
 Inline-Lambdas sind die einfachste Form. Ihr Containertyp wird am Aufrufort abgeleitet und kennt die zuvor registrierten Schlüssel.
 
+Jeder Zweig eines an `.use()` übergebenen Moduls muss dieselben Ausgabeschlüssel registrieren. Werte und Implementierungen dürfen sich unterscheiden. In diesem Beispiel hat `fixture` den Typ `boolean`. Fehlt `fixture` in einem Zweig, meldet TypeScript den Fehler am Aufruf von `.use()`.
+
+```ts
+const dev = new Container()
+  .registerValue('config', {env: 'test' as string})
+  .use((c) => c.get('config').env === 'test'
+    ? c.registerClass('mailer', MockMailer, []).registerValue('fixture', true)
+    : c.registerClass('mailer', RealMailer, []).registerValue('fixture', false))
+const fixture: boolean = dev.get('fixture')
+
+const base = new Container().registerValue('config', {env: 'test' as string})
+// @ts-expect-error
+base.use((c) => c.get('config').env === 'test'
+  ? c.registerClass('mailer', MockMailer, []).registerValue('fixture', true)
+  : c.registerClass('mailer', RealMailer, []))
+```
+
+Registriere über die Ansicht `ModuleContainer` und gib dieselbe Ansicht synchron zurück. Die Entwicklungslaufzeit meldet bei einem anderen Rückgabeobjekt `MODULE_RESULT`. Bereits vorgenommene Registrierungen bleiben bestehen. Der Callback kann nur Eigenschaften von `ModuleContainer` verlangen.
+
+Die Anforderungen eines Moduls können allgemeiner sein als der tatsächliche Graph. Der Callback erhält einen `ModuleContainer`. Darin lassen sich Dienste auflösen und Registrierungen hinzufügen. Eine im Modul registrierte Closure-Factory erhält einen Resolver zum Lesen. Setze Test-Overrides, erstelle Scopes und gib den konkreten Container außerhalb des Callbacks frei. Die Modulansicht und die Resolver stellen auch zur Laufzeit nur ihre jeweiligen Methoden bereit. Das gilt auch für Referenzen, die über den Callback hinaus bestehen bleiben.
+
+Hat ein Dienst mehrere mögliche Varianten, muss jede tatsächliche Variante eine vollständige Anforderungsvariante erfüllen.
+
 ## Benannte Module
 
 Wiederverwendbare Module deklarieren mit `Module<TRequirements, TProvides>` nur ihre Anforderungen und Ergebnisse. Zusätzliche Registrierungen des tatsächlichen Graphen bleiben erhalten.
@@ -43,7 +66,9 @@ const app = new Container()
   .use(addMailer) // keeps config + metrics and adds mailer
 ```
 
-Der Callback sieht ausschließlich `Container<TRequirements>`. Anforderungen müssen bezüglich Servicetyp, exakter Lebensdauer, Sync-/Async-Modus, verwaltetem Lazy-Modus und Bereitschaft der Scope-Eingaben passen. Ausgaben dürfen mit keinem tatsächlichen Schlüssel kollidieren. Fehlende oder unpassende Anforderungen sowie Kollisionen erzeugen benannte Diagnosen.
+Der Callback sieht ausschließlich `ModuleContainer<TRequirements>`. Anforderungen müssen bezüglich Servicetyp, exakter Lebensdauer, Sync-/Async-Modus, verwaltetem Lazy-Modus und Bereitschaft der Scope-Eingaben passen. Ausgaben dürfen mit keinem tatsächlichen Schlüssel kollidieren. Fehlende oder unpassende Anforderungen sowie Kollisionen erzeugen benannte Diagnosen.
+
+Prüfe die veröffentlichte Schnittstelle mit `satisfies Module<Requirements, Provides>`. So bleiben die inferierten Typen für Test-Overrides erhalten. Eine explizite Annotation mit `Module` oder `.use<Requirements, Provides>()` veröffentlicht die Typen zum Lesen der bereitgestellten Services. Test-Overrides dieser Services benötigen den inferierten Vertrag. Bei einem Scope-Input muss das Modul den akzeptierten Werttyp angeben.
 
 ## Dynamische Imports
 
@@ -58,7 +83,6 @@ Die Laufzeit lädt und evaluiert `reports.module`, bevor `.use()` ausgeführt wi
 
 Im Browser eignet sich dies an Routen- oder Feature-Grenzen, sofern der Bundler einen separaten Chunk erzeugt, der nirgendwo statisch importiert wird. Baue den Feature-Container erst nach dem Laden auf. Auf dem Server sind statische Imports beim normalen Start meist passender. Dynamische Imports helfen bei optionalen Deployment-Features oder Serverless-Pfaden, deren Kaltstart keine ungenutzten Abhängigkeiten laden soll. In beiden Fällen muss die Zusammensetzung vor der ersten Auflösung oder `createScope()` abgeschlossen sein; verändere den Anwendungscontainer nicht je Anfrage.
 
-Prüfe zur Laufzeit gewählte Schlüssel vor der Auflösung mit dem [`.has()`-Type-Guard](./type-safety#dynamic-keys).
 
 ## Compilerprüfung
 

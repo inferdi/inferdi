@@ -5,7 +5,7 @@
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/fastify fastify
+pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ```
 
 ```ts
@@ -33,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 const app = Fastify()
@@ -58,7 +59,7 @@ declare module 'fastify' {
 
 await app.register(inferdiFastify, {
   container: root,
-  createScope: (_root, request) => openRequestScope(request),
+  createScope: (_root: RootContainer, request: FastifyRequest) => openRequestScope(request),
   disposeRootOnClose: true
 })
 
@@ -106,7 +107,7 @@ Ce mode n’installe ni décoration de requête ni hooks de cycle de vie des req
 - Un échec du setup libère le scope partiellement construit et ne propage que l’erreur d’origine.
 - Les hooks de libération voient `request.di` pendant leur exécution.
 - Une requête échouée ignore `skipInferdiDispose` ; sa libération reste soumise à `autoDispose`.
-- Après exposition du scope, un abandon du client déclenche la libération dans `onRequestAbort`.
+- Si le client se déconnecte avant la fin de la réponse, l’événement `close` de la réponse native déclenche la libération. Si la préparation est encore en cours, l’adaptateur libère le scope à la fin de celle-ci sans le transmettre à la route.
 - Les erreurs de libération de la racine remontent via `fastify.close()` uniquement si `disposeRootOnClose` est activé.
 
 Avec `autoDispose: false` ou un prédicat renvoyant `false`, `request.di` reste disponible après la réponse ou l’abandon afin que l’application libère elle-même le scope conservé.

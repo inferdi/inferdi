@@ -41,13 +41,48 @@ const inputRoot = new Container()
     'scoped'
   )
 
+declare const union: 'left' | 'right'
+declare const wide: string
+declare const pattern: `scope:${number}`
+
 describe('@inferdi/hono types', () => {
+  it('only guarantees the selected dynamic slot after narrowing', () => {
+    expectTypeOf<InferdiHonoScopeEnv<RequestContainer, typeof union>['Variables']['left']>()
+      .toEqualTypeOf<RequestContainer | undefined>()
+    expectTypeOf<InferdiHonoEnv<RootContainer, typeof wide>['Variables']['anything']>()
+      .toEqualTypeOf<RequestContainer | undefined>()
+    expectTypeOf<InferdiHonoScopeEnv<RequestContainer, typeof pattern>['Variables']['scope:1']>()
+      .toEqualTypeOf<RequestContainer | undefined>()
+    new Hono().use(inferdiHono({container: root, key: union})).get('/', c => {
+      expectTypeOf(c.var.left).toEqualTypeOf<RequestContainer | undefined>()
+      expectTypeOf(c.get('right')).toEqualTypeOf<RequestContainer | undefined>()
+      // @ts-expect-error a union key installs only one slot
+      c.var.left.get('users')
+      return c.text(String(c.var.left?.has('users')))
+    })
+    new Hono().use(inferdiHono({container: root, key: wide})).get('/', c => {
+      expectTypeOf(c.var.anything).toEqualTypeOf<RequestContainer | undefined>()
+      return c.text('ok')
+    })
+    new Hono().use(inferdiHono({container: root, key: pattern})).get('/', c => {
+      expectTypeOf(c.var['scope:1']).toEqualTypeOf<RequestContainer | undefined>()
+      return c.text('ok')
+    })
+  })
+
   it('keeps the default createScope path in the unrefined type-state', () => {
     const scope = inputRoot.createScope()
 
     expectTypeOf<InferdiScopeOf<typeof inputRoot>>().toEqualTypeOf<typeof scope>()
     // @ts-expect-error — default adapter scope creation provides no inputs
     scope.getAsync('inputUsers')
+  })
+
+  it('requires a factory when options promise a refined scope', () => {
+    const refined = inputRoot.createScope({requestInput: new RequestContext()})
+    // @ts-expect-error the zero-argument factory does not provision requestInput
+    const options: InferdiHonoOptions<typeof inputRoot, {}, 'di', typeof refined> = {container: inputRoot}
+    void options
   })
 
   it('infers a refined scope from the custom createScope hook', () => {
@@ -163,6 +198,7 @@ describe('@inferdi/hono types', () => {
       },
       setupScope: (scope, c) => {
         expectTypeOf(scope).toEqualTypeOf<RequestContainer>()
+        expectTypeOf(c.var.di).toEqualTypeOf<RequestContainer>()
         expectTypeOf(c.env.DATABASE_URL).toEqualTypeOf<string>()
         scope.get('request').requestId = c.var.authUser.id
       }
@@ -171,6 +207,60 @@ describe('@inferdi/hono types', () => {
     expectTypeOf(middleware).toMatchTypeOf<
       (c: Context<UpstreamEnv & InferdiHonoEnv<RootContainer>>, next: () => Promise<void>) => unknown
     >()
+  })
+
+  it('supports separately typed default options and refined custom slots', () => {
+    const options = {
+      container: root,
+      setupScope: (scope, c) => {
+        expectTypeOf(c.var.di).toEqualTypeOf<typeof scope>()
+      }
+    } satisfies InferdiHonoOptions<RootContainer>
+    inferdiHono(options)
+
+    const createScope = (parent: typeof inputRoot) => parent.createScope({
+      requestInput: new RequestContext()
+    })
+    const custom = {
+      container: inputRoot,
+      key: 'requestScope',
+      createScope,
+      setupScope(scope, c) {
+        expectTypeOf(c.var.requestScope).toEqualTypeOf<typeof scope>()
+        expectTypeOf(c.var.requestScope.getAsync('inputUsers')).toEqualTypeOf<Promise<InputUserService>>()
+      }
+    } satisfies InferdiHonoOptions<typeof inputRoot, {}, 'requestScope', ReturnType<typeof createScope>>
+    new Hono().use('*', inferdiHono(custom)).get('/', (c) => {
+      expectTypeOf(c.var.requestScope).toEqualTypeOf<ReturnType<typeof createScope>>()
+      return c.text('ok')
+    })
+  })
+
+  it('replaces the selected setup variable and rejects a known incompatible upstream slot', () => {
+    type Upstream = {Bindings: {region: string}; Variables: {di: string; requestId: string}}
+    const options = {
+      container: root,
+      createScope(parent, c) {
+        expectTypeOf(c.var.di).toEqualTypeOf<string>()
+        return parent.createScope()
+      },
+      setupScope(scope, c) {
+        expectTypeOf(c.var.di).toEqualTypeOf<typeof scope>()
+        expectTypeOf(c.var.requestId).toEqualTypeOf<string>()
+        expectTypeOf(c.env.region).toEqualTypeOf<string>()
+        // @ts-expect-error the adapter has replaced the selected variable
+        c.var.di.toUpperCase()
+      }
+    } satisfies InferdiHonoOptions<RootContainer, Upstream>
+    // @ts-expect-error Hono would intersect the old and new types downstream
+    inferdiHono<RootContainer, Upstream>(options)
+    // @ts-expect-error the upstream type is also known from createScope
+    inferdiHono(options)
+
+    inferdiHono<RootContainer, {Variables: {di: InferdiScope}}>({container: root})
+    type RouteEnv = {Variables: {di: InferdiScope} | {di: string; other: number}}
+    // @ts-expect-error one possible upstream slot has an incompatible type
+    inferdiHono<RootContainer, RouteEnv>({container: root})
   })
 
   it('allows explicit option typing', () => {
@@ -197,6 +287,35 @@ describe('@inferdi/hono types', () => {
   it('can expose a scope env directly', () => {
     type Env = InferdiHonoScopeEnv<RequestContainer, 'scope'>
     expectTypeOf<Env['Variables']['scope']>().toEqualTypeOf<RequestContainer>()
+  })
+
+  it('leaves conflicts declared only on the Hono application to the runtime check', () => {
+    new Hono<{Variables: {di: string}}>()
+      .use(inferdiHono({container: root}))
+      .get('/', (c) => {
+        expectTypeOf(c.var.di.toUpperCase()).toEqualTypeOf<string>()
+        return c.text('ok')
+      })
+    new Hono<{Variables: {requestScope: string}}>()
+      .use(inferdiHono({container: root, key: 'requestScope'}))
+      .get('/', (c) => c.text(c.var.requestScope.toUpperCase()))
+
+    // @ts-expect-error an explicitly known custom slot has an incompatible type
+    inferdiHono<RootContainer, {Variables: {requestScope: string}}, 'requestScope'>({container: root, key: 'requestScope'})
+  })
+
+  it('infers a refined scope with a separate literal key alongside an upstream di', () => {
+    new Hono<{Variables: {di: string}}>()
+      .use(inferdiHono({
+        container: inputRoot,
+        key: 'requestScope',
+        createScope: (parent) => parent.createScope({requestInput: new RequestContext()})
+      }))
+      .get('/', (c) => {
+        expectTypeOf(c.var.di).toEqualTypeOf<string>()
+        expectTypeOf(c.var.requestScope.getAsync('inputUsers')).toEqualTypeOf<Promise<InputUserService>>()
+        return c.text(c.var.di.toUpperCase())
+      })
   })
 
   it('does not expose di before middleware or app env typing', () => {

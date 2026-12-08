@@ -1,5 +1,6 @@
-import { Hono } from 'hono'
-import { inferdiHono, type InferdiHonoScopeEnv } from '@inferdi/hono'
+import { randomUUID } from 'node:crypto'
+import { Hono, type Env } from 'hono'
+import { inferdiHono, type InferdiHonoOptions, type InferdiHonoScopeEnv } from '@inferdi/hono'
 
 import {
   buildRootContainer,
@@ -12,13 +13,17 @@ type AppEnv = InferdiHonoScopeEnv<RequestContainer>
 
 export const app = new Hono<AppEnv>()
 
-app.use('*', inferdiHono({
+const options = {
   container: root,
-  createScope: (_root, c) => createRequestScope(root, {
-    requestId: crypto.randomUUID(),
+  createScope: (parent, c) => createRequestScope(parent, {
+    requestId: randomUUID(),
     userId: c.req.header('x-user-id')
-  })
-}))
+  }),
+  setupScope: (_scope, c) => {
+    c.header('x-request-id', c.var.di.get('request').requestId)
+  }
+} satisfies InferdiHonoOptions<typeof root, Env, 'di', RequestContainer>
+app.use('*', inferdiHono(options))
 
 app.get('/users/:id', async (c) => {
   const users = await c.var.di.getAsync('users')

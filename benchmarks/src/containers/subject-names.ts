@@ -1,6 +1,6 @@
 export const SUBJECT_NAMES = {
-  inferdiFast: 'InferDI (fast)',
-  inferdiDefault: 'InferDI (default)',
+  inferdiDevelopment: 'InferDI (development)',
+  inferdiProduction: 'InferDI (production)',
   inversify: 'InversifyJS',
   awilixProxy: 'Awilix PROXY',
   awilixClassic: 'Awilix CLASSIC',

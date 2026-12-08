@@ -1,11 +1,13 @@
 # Adaptateur Elysia
 
-[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) est un plugin Elysia v1. En mode scoped, il crée un scope de requête, l’expose dans le contexte Elysia, le laisse disponible pour les gestionnaires d’erreurs et le libère via `onAfterResponse`.
+[`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) est un plugin Elysia `^1.4.20`. En mode scoped, il crée un scope de requête, l’expose dans le contexte Elysia, le laisse disponible pour les gestionnaires d’erreurs et le libère via `onAfterResponse`.
+
+Pour Elysia `2.0.0-rc.7`, utilise l’[adaptateur pour Elysia 2 (`@inferdi/elysia2`)](./elysia2).
 
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/elysia elysia
+pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ```
 
 ```ts
@@ -19,7 +21,7 @@ import { inferdiElysia } from '@inferdi/elysia'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
 }
 
 class Users {
@@ -31,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 
@@ -84,6 +87,8 @@ Enregistre les routes après `.use(inferdiElysia(...))` dans la chaîne Elysia t
 | `autoDispose` | `true` | `false`, ou un prédicat renvoyant `false`, transfère la responsabilité à l’application. |
 | `onDisposeError` | `console.error` | Destinataire des erreurs de libération. |
 
+`InferdiElysiaOptions<typeof root>` utilise `di` par défaut. Pour une clé littérale personnalisée et un scope affiné, précise les deux types dans les options et passe-les à `inferdiElysia`.
+
 ## Mode racine seule
 
 ```ts
@@ -99,7 +104,7 @@ Ce mode expose la racine sans installer de hooks de cycle de vie des scopes de r
 
 ## Notes sur le cycle de vie
 
-La libération dépend de `onAfterResponse`. Si Elysia n’atteint jamais ce hook, l’adaptateur ne peut pas libérer les ressources du scope de requête. Les données de suivi sont conservées par références faibles, mais la libération des ressources exige l’exécution du hook.
+La libération dépend de `onAfterResponse`. Si Elysia n’atteint jamais ce hook, l’adaptateur ne peut pas libérer les ressources du scope de requête. Les données de suivi sont conservées par références faibles, mais la libération des ressources exige l’exécution du hook. En cas d’erreur de route ou de validation, `onError` relève l’erreur et `onAfterResponse` se charge de la libération. L’erreur prime sur `skipInferdiDispose`. L’option `autoDispose` reste prise en compte.
 
 Utilise `setupScope` pour les valeurs nécessaires avant validation. Utilise `setupValidatedScope` pour celles issues du body, des paramètres de requête ou de route, des headers ou des cookies validés.
 
@@ -132,5 +137,6 @@ app.get('/events', (context) => {
 })
 ```
 
-`skipInferdiDispose` ne supprime que la libération sur succès. Les chemins d’erreur libèrent toujours le scope.
+Si l’un des deux hooks de préparation échoue, l’adaptateur libère le scope avant le traitement de l’erreur par l’application, même en mode manuel. Chaque plugin voit son propre scope pendant la préparation validée, y compris si les clés coïncident. Une clé littérale garantit la présence du scope. Une clé dynamique la rend facultative. Évitez les clés réservées du contexte Elysia ainsi que `phase`, `error`, `__proto__`, `constructor` et `prototype`. Enregistrez le plugin avant un `onError` qui renvoie une réponse pour qu’il puisse observer les erreurs de route qui annulent le skip.
 
+Utilisez TypeScript 5.4 ou ultérieur pour l’inférence native des routes Elysia.

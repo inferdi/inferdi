@@ -8,7 +8,7 @@ InferDI tiene tres tiempos de vida:
 | `scoped`    | una vez por scope hijo             | scope hijo             | sí                         |
 | `transient` | en cada resolución                 | nunca                  | no                         |
 
-Resuelve las claves `scoped` desde un contenedor hijo devuelto por `createScope()`. El contrato predeterminado con comprobaciones rechaza su resolución desde el contenedor raíz.
+Resuelve los servicios `scoped` en el scope hijo que devuelve `createScope()`. Desarrollo informa de una lectura desde la raíz con `SCOPE_REQUIRED`. Un scope padre o intermedio aún puede registrar una clave libre mientras existan sus descendientes.
 
 ## La regla del tiempo de vida
 
@@ -31,14 +31,10 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-TypeScript rechaza ese registro con cualquier contrato de runtime. El contrato predeterminado con comprobaciones también rechaza la misma forma en runtime si un cast burla el sistema de tipos.
+Desarrollo detecta ciclos síncronos y problemas de tiempo de vida dentro del mismo árbol, incluso si el servicio de vida corta está en caché. Usa `getAsync()` para resolver registros asíncronos declarativos.
 
 Las entradas de scope declaradas cuentan como dependencias scoped. Registra un consumidor de petición, contexto de autenticación, tenant o payload de trabajo como `scoped` o `transient`; el compilador rechaza un consumidor singleton antes del runtime. Consulta [Entradas de scope](./scope-inputs).
 
 <!-- Preserve deep links from before the container-option sections moved -->
 <h6 id="comprobaciones-en-runtime-predeterminadas" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
 <h6 id="fast-true" aria-hidden="true" style="height:0;margin:0;padding:0;overflow:hidden"></h6>
-
-El contrato del contenedor controla estas comprobaciones de runtime. Consulta
-[Opciones del contenedor](../reference/api#opciones-del-contenedor) para conocer
-el comportamiento exacto de los contratos predeterminado y fast.

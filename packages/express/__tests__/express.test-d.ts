@@ -66,6 +66,13 @@ describe('@inferdi/express types', () => {
     scope.getAsync('inputUsers')
   })
 
+  it('requires a factory when options promise a refined scope', () => {
+    const refined = inputRoot.createScope({requestInput: new RequestContext()})
+    // @ts-expect-error the zero-argument factory does not provision requestInput
+    const options: InferdiExpressOptions<typeof inputRoot, typeof refined> = {container: inputRoot}
+    void options
+  })
+
   it('infers a refined scope from the custom createScope hook', () => {
     inferdiExpress({
       container: inputRoot,

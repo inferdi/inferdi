@@ -78,11 +78,15 @@ new Container()
 
 Nutze `.override()`, wenn ein Test absichtlich einen Service ersetzt. Behalte nach jeder Registrierung den zurückgegebenen Container; ältere Referenzen kennen spätere Registrierungen nicht. [Typische Fehler](./bad-practices#stale-builder-references) zeigt die Folgen.
 
-Die Prüfung berücksichtigt jeden möglichen Wert eines Schlüsseltyps. Nach `'dsn'` wird `'dsn' | 'replica'` abgelehnt, weil der Laufzeitwert `'dsn'` überschreiben könnte. Breite `string`- und `symbol`-Schlüssel bleiben erlaubt, sofern sie den bekannten Graphen nicht überlappen; sie verringern allerdings seine Typpräzision.
+Die Kollisionsprüfung berücksichtigt bekannte und möglicherweise belegte Schlüssel. Nach einem Aufruf mit `'dsn' | 'replica'` sind beide Namen für weitere Registrierungen gesperrt. Typisierte Auflösung und Abhängigkeiten verwenden nur bekannte Schlüssel. Das gilt auch für `string`, `symbol` und Template-Literal-Muster.
+
+TypeScript kann zwei Template-Literal-Muster auch bei unterschiedlichen Präfixen als überlappend behandeln. Eine Registrierung mit `` `plugin:${string}` `` kann deshalb eine spätere Registrierung mit `` `other:${string}` `` blockieren.
+
+Die Entwicklungslaufzeit weist Kollisionen mit bestehenden Registrierungen oder bereitgestellten Scope-Eingaben zurück. Das gilt auch für Konflikte durch spätere Registrierungen bei Vorfahren. Die Produktionslaufzeit setzt einen gültigen Graphen voraus.
 
 ## Dynamische Schlüssel {#dynamic-keys}
 
-Literale Schlüssel prüft `.get()` direkt. Grenze einen zur Laufzeit erhaltenen Schlüssel zunächst mit `.has()` ein:
+Vergleiche einen zur Laufzeit ermittelten Schlüssel vor der Auflösung mit den deklarierten Graphschlüsseln.
 
 ```ts twoslash
 import { Container } from '@inferdi/inferdi'
@@ -93,12 +97,12 @@ const container = new Container()
 
 declare const key: string | symbol
 
-if (container.has(key)) {
+if (key === 'answer' || key === 'name') {
   await container.getAsync(key)
 }
 ```
 
-`.has()` bestätigt eine Registrierung. Es garantiert weder fehlende Scope-Eingaben noch, dass ein asynchroner Schlüssel mit synchronem `.get()` auflösbar ist.
+`.has()` liefert einen booleschen Wert für die Registrierung zur Laufzeit. Ein geprüfter Kind-Scope sieht damit auch später im Elterncontainer registrierte Schlüssel, die in seinem statischen Graph fehlen.
 
 ## Lebensdauer im Typ
 
@@ -121,7 +125,7 @@ new Container()
   .registerClass('users', UserService, ['request'], 'singleton') // [!code error]
 ```
 
-Der Standardmodus prüft Zyklen und Lebensdauern zusätzlich zur Laufzeit, um Casts, dynamische Schlüssel und erfasste Container abzusichern, die TypeScript nicht untersuchen kann. `{ fast: true }` ist ein separater Vertrag für feste Graphen mit weniger Laufzeitprüfungen.
+Die Entwicklungslaufzeit prüft synchrone Zyklen und Lebensdauerverletzungen im selben Baum, auch bei gecachten kurzlebigen Werten. Löse deklarativ asynchrone Dienste mit `getAsync()` auf.
 
 ## Bereitschaft und Async-Status
 

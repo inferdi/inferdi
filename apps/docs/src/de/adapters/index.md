@@ -12,8 +12,9 @@ Die Adapter verwalten den Lebenszyklus von Request-Scopes. Das Kernpaket bleibt 
 | [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4    | `c.var.di`     | nein             |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)         | Koa v3     | `ctx.state.di` | nein             |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5  | `req.di`       | nein             |
-| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)   | Elysia v1  | `context.di`   | ja            |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19   | React-Kontext  | externer `Provider` |
+| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | ja |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | ja |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2.8+   | React-Kontext  | externer `Provider` |
 
 React verwendet den Komponentenlebenszyklus. Ein externer `Provider` gibt seinen Container nie frei; ein verwalteter `ScopeProvider` erstellt den Kind-Scope nach dem Commit und gibt ihn immer frei. Siehe [React-Adapter](./react).
 
@@ -21,11 +22,10 @@ React verwendet den Komponentenlebenszyklus. Ein externer `Provider` gibt seinen
 
 Im Scope-Modus durchlaufen HTTP-Anfragen dieselben Schritte:
 
-1. **Erstellen:** Bei Anfragebeginn einen Scope vom Root ableiten (`createScope`, standardmäßig `root.createScope()`).
-2. **Bereitstellen:** Hono, Koa, Express und Elysia stellen den Scope vor dem Setup am nativen Ort bereit. Fastify veröffentlicht `request.di` nach erfolgreichem Setup; bei Setup-Fehlern erscheint der Scope nur vorübergehend für die Freigabehooks. Fehlerhandler erhalten dort keinen halb aufgebauten Scope.
-3. **Einrichten:** Optionales, auch asynchrones `setupScope` führt zusätzliche Initialisierung vor den Handlern aus.
-4. **Verarbeiten:** Routen- und Fehlerhandler lösen Services aus dem Scope auf.
-5. **Freigeben:** Am sicheren Abschluss des Framework-Lebenszyklus wird `disposeScope` ausgeführt, standardmäßig `scope.dispose()`, sofern die Verantwortung nicht übertragen wurde.
+1. **Erstelle** einen Scope aus dem Root-Container (`createScope`, standardmäßig `root.createScope()`). Elysia 2 erstellt ihn erst nach erfolgreicher Eingabevalidierung.
+2. **Einrichten:** Optionales, auch asynchrones `setupScope` führt zusätzliche Initialisierung vor den Handlern aus. Hono, Koa und Express setzen das Kontextfeld vor `setupScope`. Beide Elysia-Adapter stellen den Scope nach `setupScope` bereit. Elysia 1 führt das Setup vor der Validierung aus, Elysia 2 danach. Fastify setzt `request.di` nach erfolgreichem Setup und stellt den Scope bei einem Setup-Fehler vorübergehend für die Aufräum-Hooks bereit.
+3. **Verarbeite** die Anfrage. Routen-Handler verwenden den bereitgestellten Scope. Fehlerhandler können ihn verwenden, wenn das Framework ihn ihnen bereitstellt.
+4. **Freigeben:** Am sicheren Abschluss des Framework-Lebenszyklus wird `disposeScope` ausgeführt, standardmäßig `scope.dispose()`, sofern die Verantwortung nicht übertragen wurde.
 
 ### Gemeinsame Optionen
 
@@ -42,16 +42,17 @@ Im Scope-Modus durchlaufen HTTP-Anfragen dieselben Schritte:
 ### Fehler und Ressourcenverantwortung
 
 - **Bei Setup-Fehlern bleibt der ursprüngliche Fehler sichtbar.** Der halb aufgebaute Scope wird freigegeben. Ein zusätzlicher Freigabefehler geht an `onDisposeError` oder den Standardempfänger und wird nicht mit dem Setup-Fehler aggregiert.
-- **Fehlgeschlagene Requests werden weiterhin freigegeben.** `skipInferdiDispose` unterdrückt nur die Freigabe erfolgreicher Antworten. Express ist die Ausnahme: Behandelte nachgelagerte Routenfehler sind für seine Callback-Middleware nicht erkennbar; der übersprungene Scope bleibt anwendungseigen.
-- **`autoDispose: false` und `skipInferdiDispose` übertragen die Verantwortung.** Dein Code muss den Scope an der passenden Framework-Grenze freigeben. Auch Fehlerpfade respektieren `autoDispose: false`.
+- **Ein erfasster Routenfehler hebt die Skip-Markierung auf.** `autoDispose` gilt weiterhin. Express kann behandelte Routenfehler nicht erkennen. In beiden Elysia-Versionen kann ein früheres `onError` eine Antwort zurückgeben, bevor der Adapter den Fehler erfasst. In diesen Fällen bleibt die Skip-Markierung wirksam.
+- **Die Anwendung kann nach der Übergabe die Verantwortung übernehmen.** Bei `autoDispose: false`, einem Prädikat mit dem Ergebnis `false` oder wirksamem `skipInferdiDispose` gibt die Anwendung den Scope an ihrem eigenen Abschlusspunkt frei. Erkennt Elysia 2 einen Abbruch vor der Übergabe, gibt der Adapter einen bereits erstellten Scope auch im manuellen Modus frei.
 - **Freigabefehler nach Erzeugung einer Antwort werden gemeldet und abgefangen.** Die bereits gesendete Antwort kann durch einen späten Freigabefehler nicht beschädigt werden.
 
 ## Wesentliche Unterschiede
 
 | Adapter | Unterschied |
 |---|---|
-| Fastify | Freigabe in `onResponse`, bei Abbruch in `onRequestAbort`; optionale Root-Freigabe durch `disposeRootOnClose`. |
+| Fastify | Freigabe in `onResponse`, bei Abbruch in `reply.raw` `close`; optionale Root-Freigabe durch `disposeRootOnClose`. |
 | Hono | Freigabe nach `await next()`; Streaming-Helfer können früher zurückkehren, daher benötigen Streaming-Routen oft `skipInferdiDispose`. |
 | Koa | Wartet auf `finish` oder `close` der Node-Antwort; normale Stream-Bodies brauchen keinen Skip. |
 | Express | Erkennt behandelte nachgelagerte Routenfehler nicht; fehlgeschlagene übersprungene Requests bleiben anwendungseigen. |
-| Elysia | Freigabe hängt von `onAfterResponse` ab. Ohne diesen Hook kann der Adapter Scope-Ressourcen nicht freigeben. |
+| Elysia 1 | Freigabe hängt von `onAfterResponse` ab. Ohne diesen Hook kann der Adapter Scope-Ressourcen nicht freigeben. |
+| Elysia 2 | Nutzt nach der Übergabe `defer`. Einige verpackte Streams können länger als der Scope laufen. Bei einem Verbindungsabbruch kann der Scope vor der Fortsetzung eines Generators freigegeben werden. Siehe [Streaming und manuelle Freigabe](./elysia2#streaming). |

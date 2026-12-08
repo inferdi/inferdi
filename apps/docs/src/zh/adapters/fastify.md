@@ -5,7 +5,7 @@
 ## 安装
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/fastify fastify
+pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ```
 
 ```ts
@@ -33,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 const app = Fastify()
@@ -58,7 +59,7 @@ declare module 'fastify' {
 
 await app.register(inferdiFastify, {
   container: root,
-  createScope: (_root, request) => openRequestScope(request),
+  createScope: (_root: RootContainer, request: FastifyRequest) => openRequestScope(request),
   disposeRootOnClose: true
 })
 
@@ -106,7 +107,7 @@ app.get('/health', async function () {
 - setup 失败会释放尚未构建完成的作用域，并只暴露原始的 setup 错误。
 - 清理钩子在运行期间能观察到 `request.di`。
 - 失败的请求会忽略 `skipInferdiDispose` 并仍然释放，但仍受 `autoDispose` 约束。
-- 客户端中止的清理在作用域已暴露之后于 `onRequestAbort` 中运行。
+- 如果客户端在响应完成前断开连接，原生响应的 `close` 事件会触发清理。如果设置尚未完成，适配器会等设置结束后释放作用域，不将其交给路由。
 - 只有在启用 `disposeRootOnClose` 时，根容器释放错误才会通过 `fastify.close()` 传播。
 
 当 `autoDispose: false` 或谓词返回 `false` 时，响应或中止清理完成后 `request.di` 仍然可用，应用代码可以自行释放保留的作用域。

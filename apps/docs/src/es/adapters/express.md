@@ -5,12 +5,13 @@
 ## Instalación
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/express express
-pnpm add -D @types/express
+pnpm add @inferdi/inferdi @inferdi/express express@^5
+pnpm add -D @types/express@^5
 ```
 
 ```ts
 import express from 'express'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
 import { inferdiExpress } from '@inferdi/express'
 ```
@@ -20,8 +21,8 @@ import { inferdiExpress } from '@inferdi/express'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
-  ip?: string
+  userId?: string | undefined
+  ip?: string | undefined
 }
 
 class Users {
@@ -52,7 +53,7 @@ const app = express()
 app.use(inferdiExpress({
   container: root,
   createScope: (_root, req) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: req.get('x-user-id') || undefined,
     ip: req.ip
   })
@@ -110,3 +111,5 @@ app.get('/background', (req, res) => {
 A diferencia de los demás adaptadores, Express no puede forzar de forma fiable la liberación de un scope omitido ante un error de ruta gestionado. El middleware de Express se basa en callbacks; después de que `next()` retorna, el adaptador no puede observar una excepción aguas abajo que más tarde fue gestionada por un manejador de errores. Si una ruta llama a `skipInferdiDispose(req)` y luego falla, el scope permanece como propiedad de la aplicación. Libéralo desde tu propia ruta de error o evita combinar skips con rutas que puedan lanzar excepciones.
 
 Una llamada a `skipInferdiDispose(req)` se aplica a todas las instancias del middleware InferDI de esa petición. La aplicación debe conservar y liberar todos los scopes; `req.di` expone el scope asignado por el último middleware.
+
+Si falla la preparación, Express restaura el valor previo de `req.di`. Las señales de enrutamiento se convierten en un `Error` que conserva el valor original en `cause`. Los hooks de limpieza que comparten `req.di` se ejecutan en serie y cada uno ve su propio scope hasta que termina.

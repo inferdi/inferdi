@@ -1,61 +1,70 @@
+---
+description: "Prüfe TypeScript-Abhängigkeitsgraphen beim Kompilieren, finde Fehler in der Entwicklung und nutze eine kompakte Produktionslaufzeit."
+---
+
 # Warum InferDI?
 
-Konstruktorinjektion von Hand ist ein guter Einstieg: Abhängigkeiten bleiben sichtbar, und TypeScript prüft jeden Konstruktoraufruf. InferDI hilft, sobald der Anwendungsgraph größer wird und auch Lebensdauern, Scopes, asynchrone Initialisierung, Modulverträge und Ressourcenfreigabe zusammenpassen müssen.
+Wähle InferDI, wenn TypeScript den Aufbau deiner Anwendung prüfen soll und du Instanzen über Anfragen, Jobs oder andere Lebenszyklen hinweg verwalten willst. Du beschreibst die Verdrahtung in gewöhnlichem TypeScript, prüfst sie mit detaillierten Entwicklungsdiagnosen und setzt denselben Aufbaucode mit einer kleineren Produktionslaufzeit ein.
 
-## Die gesamte Zusammensetzung prüfen
+## Den Abhängigkeitsgraphen im Editor prüfen {#die-gesamte-zusammensetzung-prufen}
 
-Jede Registrierung liefert einen neuen Containertyp. Er hält Schlüssel, Servicetypen, Lebensdauern, den Async-Status und fehlende Scope-Eingaben fest. Weitere Registrierungen können deshalb keine unbekannten Schlüssel, unpassenden Konstruktorargumente oder doppelten Schlüssel unbemerkt einführen. Auch ein Singleton darf keinen kurzlebigeren Zustand festhalten.
+Ein Container kann einen typisierten `AuditLog` zurückgeben und trotzdem wenig über dessen Aufbau wissen. InferDI übernimmt deklarierte Schlüssel, Servicetypen, Lebensdauern und Voraussetzungen für die Auflösung in den Containertyp. So prüft TypeScript die nächste Registrierung anhand des bisherigen Graphen.
 
 ```ts twoslash
+// @errors: 2554
 import { Container } from '@inferdi/inferdi'
 
-class Database {
-  find(id: string) {
-    return { id }
-  }
+class RequestContext {
+  requestId = ''
 }
 
-class UserService {
-  constructor(readonly database: Database) {}
+class AuditLog {
+  constructor(readonly context: RequestContext) {}
 }
 
-const app = new Container()
-  .registerClass('database', Database, [])
-  .registerClass('users', UserService, ['database'])
-
-const users = app.get('users')
-//    ^?
+new Container()
+  .registerClass('requestContext', RequestContext, [], 'scoped')
+  .registerClass('auditLog', AuditLog, ['requestContext']) // [!code error]
 ```
 
-Dieser schrittweise aufgebaute Typ bildet den Graphen ab. Wird die Zusammensetzung auf mehrere Dateien verteilt, bleiben diese Anforderungen in den Modulverträgen erhalten.
+Das Argument passt zum Konstruktor. Das Problem ist die Lebensdauer. `auditLog` ist standardmäßig ein Singleton und würde den Zustand einer Anfrage über weitere Anfragen hinweg festhalten. TypeScript markiert die Registrierung. Wenn das Audit-Log den Anfragekontext braucht, registriere es als `scoped`. Der Compiler erkennt auch fehlende oder doppelte Schlüssel, inkompatible Argumente und Zugriffe, die eine asynchrone Auflösung oder noch fehlende Scope-Eingaben erfordern. So fällt eine fehlerhafte Verdrahtung nach einem Refactoring bereits im Editor auf. [Typsicherheit](../core/type-safety)
 
-## Was gegenüber manueller Verdrahtung hinzukommt
+## Eine API, ein Vertrag, zwei optimierte Laufzeiten
 
-TypeScript prüft bereits `new UserService(database)`. Manuelle Verdrahtung allein erfasst aber weder die Lebensdauer einer Registrierung noch die Weitergabe asynchroner Abhängigkeiten, passende Modulanforderungen oder die Ressourcen, die ein Scope besitzt. InferDI ergänzt diese Regeln für den gesamten Graphen und übernimmt die zugehörige Lebenszyklusverwaltung.
+TypeScript prüft, was du im Graphen typisieren kannst. Andere Fakten stehen erst bei der Ausführung fest, etwa welcher Zweig einen Schlüssel registriert oder ob ein gespeicherter Scope noch offen ist. Teste den Aufbau und Lebenszyklus deiner Anwendung mit der Entwicklungslaufzeit. Liest ein Callback einen bereits gecachten Service aus einem Scope, dessen Eltern-Container geschlossen ist, meldet sie `CONTAINER_DISPOSED`. Je nach Fehler enthält die Diagnose die Operation, den Schlüssel und den Auflösungspfad.
 
-Den Code zum Zusammenstellen der Anwendung schreibst du weiterhin selbst. So bleibt im Review erkennbar, welche Implementierung gewählt wurde und in welcher Reihenfolge ihre Abhängigkeiten übergeben werden.
+Entwicklung und Produktion sind separate Implementierungen desselben Anwendungsvertrags. Bei gültigen Graphen verhalten sie sich bei Instanzwiederverwendung, Promise-Identität, Initialisierungsreihenfolge und Ressourcenverantwortung gleich. Der Loader wählt beim Auflösen des Paket-Einstiegspunkts eine Implementierung. Die Entwicklungslaufzeit verfolgt Auflösungspfade und prüft auch Cache-Treffer. Die Produktion enthält den Code für Auflösung und Freigabe und kommt ohne Diagnosebuchführung und Modusabfragen aus.
 
-## Eine kleine Laufzeit mit klaren Aufgaben
+Prüfe denselben Graphen mit beiden Laufzeiten und kontrolliere das Build-Ergebnis. [Entwicklung und Produktion](./runtime-selection)
 
-Der Kern hat keine Laufzeitabhängigkeiten, benötigt weder Dekoratoren noch Metadatenreflexion und löst Services ohne Proxys auf. Für das Produktionsbundle gilt eine geprüfte Grenze von unter 3 KiB mit gzip. Ein Cachetreffer beginnt mit genau einem `Map.get()`; explizites `undefined` wird durch einen internen Marker dargestellt.
+## Den Aufwand in Produktion gering halten {#eine-kleine-laufzeit-mit-klaren-aufgaben}
 
-Die Typen verschwinden beim Kompilieren. Zur Laufzeit registriert der Container weiterhin Provider, erzeugt Objekte, verwaltet Caches, meldet Fehler und gibt eigene Ressourcen frei. Der Standardmodus prüft Zyklen und Lebensdauerverletzungen. `{ fast: true }` setzt einen festen Graphen voraus und lässt einen Teil dieser Prüfungen weg.
+Findet `get()` den Schlüssel im lokalen Cache, liefert die Produktionslaufzeit den Wert nach einem `Map.get()` zurück. Registry-Suche und Konstruktoraufruf entfallen. Bei einem Cache-Miss folgt der Container den Registrierungen, löst die deklarierten Abhängigkeiten auf und speichert Instanzen gemäß ihrer Lebensdauer. Der Kern hat keine Laufzeitabhängigkeiten. Die Auflösung arbeitet ohne Metadatenreflexion und Proxys.
 
-## Geschäftslogik bleibt gewöhnlicher TypeScript-Code
+Der gebündelte Produktions-ESM-Einstieg von InferDI 7.0 misst **9.021 Byte minifiziert und 3.210 Byte mit gzip** (esbuild, Ziel Node 16).
 
-Fachliche Services erhalten normale Konstruktor- oder Funktionsargumente. Sie müssen weder InferDI importieren noch einen Resolver entgegennehmen. Der Container gehört in den Composition Root und an die Lebenszyklusgrenzen, an denen die Anwendung Implementierungen auswählt und Scopes öffnet.
+[Performance](./performance) vergleicht beide Laufzeiten und erläutert den Umfang der Messungen.
 
-Ein Unit-Test kann den Service dann direkt mit einer Testabhängigkeit erzeugen. Bei einem Austausch von InferDI müssten Registrierungen und Framework-Anbindung angepasst werden; die fachlichen Regeln können unverändert bleiben, wenn diese Grenze eingehalten wurde. [Composition Root](./composition-root) zeigt die vollständige Aufteilung.
+## Den Container am Composition Root halten {#geschaftslogik-bleibt-gewohnlicher-typescript-code}
 
-## Explizite Scopes und Ressourcenverantwortung
+<span id="was-gegenuber-manueller-verdrahtung-hinzukommt"></span>
 
-Ein Scope kann eine HTTP-Anfrage, einen Job, einen Mandantenvorgang oder eine andere begrenzte Arbeitseinheit abbilden. Der Container gibt gecachte Klassen- und Factory-Ergebnisse frei, die ihm gehören. Werte, Overrides, Scope-Eingaben und transiente Ergebnisse bleiben in der Verantwortung des Aufrufers. Eltern und Kinder geben einander nie automatisch frei.
+Manuelle Konstruktorinjektion eignet sich für einen kleinen Graphen. Abhängigkeiten bleiben sichtbar und TypeScript prüft jeden `new`-Aufruf. Mit dem Graphen wächst die Aufgabe, Wiederverwendung, Verfügbarkeit im Scope und Freigabe der Instanzen zu koordinieren. InferDI gibt der Verdrahtung einen Vertrag für den gesamten Graphen, während du weiterhin gewöhnliche Klassen und Funktionen schreibst.
 
-Framework-Adapter verbinden diese Regeln mit React, Fastify, Hono, Koa, Express und Elysia. Der Kern selbst bleibt frameworkunabhängig.
+Wähle im Composition Root die Implementierungen und führe ihre Abhängigkeiten auf. Deine Services erhalten gewöhnliche Argumente und bleiben unabhängig von Container-Imports, Dekoratoren und Service-Lookups. Ein Unit-Test kann den Service mit einer Testabhängigkeit erzeugen. Geänderte Registrierungen oder ein Frameworkwechsel betreffen die Verdrahtung und Integration. [Composition Root](./composition-root)
 
-## Grenzen der Garantien
+## Jeder Arbeitseinheit eine Lebensdauer geben {#explizite-scopes-und-ressourcenverantwortung}
 
-TypeScript typisiert strukturell: Gleich aufgebaute Typen sind ohne zusätzliche Marken austauschbar. `any` und Typumwandlungen können Prüfungen umgehen; breite Laufzeitschlüssel verringern die Genauigkeit des Graphentyps. Dynamische Abhängigkeitszugriffe nach einem `await` nehmen nicht an der synchronen Zyklusverfolgung teil.
+Ein Request-Scope kann einen gemeinsamen Client erben und einen eigenen Anfragekontext bereitstellen. Die Graphtypen erfassen, wann dieser Kontext verfügbar ist. Deklariere einen asynchron initialisierten Client, damit auch die Klassen, die ihn benötigen, asynchron aufgelöst werden. Mit einer Lazy-Abhängigkeit verschiebst du die Auflösung bis zur Nutzung. Typisierte Module verteilen Registrierungen auf mehrere Dateien und prüfen die Anforderungen beim Zusammenführen.
 
-InferDI entwirft keine Architektur, repariert keine Zyklen und verhindert weder jedes Ressourcenleck noch garantiert es schnellere Anwendungen. Es prüft die deklarierten Beziehungen mit einer kleinen Laufzeitimplementierung. Weiter geht es mit dem [Schnellstart](./quick-start) oder den konkreten Diagnosen zur [Typsicherheit](../core/type-safety).
+Die Lebensdauer bestimmt bei gecachten Instanzen auch den Besitzer. Wenn du den Cache-Besitzer schließt, gibt er seine freigabefähigen Klassen- und Factory-Instanzen frei. Vorgegebene Werte und transiente Ergebnisse bleiben in der Verantwortung des Aufrufers. So ist klar, wo eine Instanz geteilt und wann sie freigegeben wird. [Scopes und Freigabe](../core/scopes) · [Asynchrone Abhängigkeiten](../core/async-dependencies) · [Lazy Injection](../core/lazy-injection) · [Module](../core/modules)
 
+## Den vorhandenen Framework-Lebenszyklus nutzen
+
+Die Adapter für Fastify, Hono, Koa, Express und Elysia stellen einen typisierten Container oder Request-Scope bereit und können eigene Scopes an der unterstützten Lebenszyklusgrenze des Frameworks freigeben. In React stellt ein Provider einen von der Anwendung verwalteten Container für typisierte Hooks bereit. Ein optionaler Managed Scope Provider übernimmt bei Bedarf die Verantwortung im Client. Routing und Rendering bleiben beim Framework. Dieselbe Verdrahtung kann einen HTTP-Einstieg oder einen Worker bedienen. [Framework-Adapter](../adapters/)
+
+## Die Grenzen des DI-Vertrags kennen {#grenzen-der-garantien}
+
+InferDI prüft deklarierte Abhängigkeiten, ihre Verfügbarkeit und beobachtbare Lebenszyklusoperationen. TypeScripts strukturelles Typsystem prüft die Kompatibilität der Form. Deine Anwendung bestimmt die fachliche Bedeutung der Werte, validiert Eingaben und legt Beginn und Ende der Arbeit fest. Entwicklungsdiagnosen verfolgen DI-Operationen so weit, wie sie sich bei beliebigem asynchronen Code zuverlässig beobachten lassen.
+
+Baue einen Graphen und sieh, wo die Prüfungen greifen. [Schnellstart](./quick-start)

@@ -6,7 +6,7 @@ Compare la création du scope, sa transmission aux enfants et sa libération au 
 
 | Exemple | Contenu |
 |---|---|
-| [`react.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react.tsx) | Scope de fonctionnalité React géré par `@inferdi/react` |
+| [`react.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react.tsx) | Scope de fonctionnalité React géré par `@inferdi/react/scopes` |
 | [`react-native.tsx`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/react-native.tsx) | Scope d’écran React Native |
 | [`vue.ts`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/vue.ts) | Limite de scope avec provide/inject de Vue 3 |
 | [`svelte.ts`](https://github.com/inferdi/inferdi/blob/main/examples/frontend/svelte.ts) | Limite de scope via le contexte Svelte |

@@ -65,6 +65,13 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
 export type InferdiScopeOf<Root extends InferdiRoot> =
   ReturnType<Root['createScope']>
 
+// A single literal guarantees a property. A dynamic key only reserves possibilities.
+type KeyChoices<Key extends string> = { [K in Key]: Record<K, never> }[Key]
+type ScopeSlot<Scope, Key extends string> =
+  [keyof KeyChoices<Key>] extends [never] ? Partial<Record<Key, Scope>>
+    : {} extends KeyChoices<Key> ? Partial<Record<Key, Scope>>
+      : Record<Key, Scope>
+
 /**
  * Hono `Env` fragment that exposes a concrete scope under a context variable
  * key.
@@ -76,9 +83,7 @@ export type InferdiHonoScopeEnv<
   Scope extends InferdiScope,
   Key extends string = 'di',
 > = {
-  Variables: {
-    [P in Key]: Scope
-  }
+  Variables: ScopeSlot<Scope, Key>
 }
 
 /**
@@ -92,6 +97,36 @@ export type InferdiHonoEnv<
   Key extends string = 'di',
 > = InferdiHonoScopeEnv<InferdiScopeOf<Root>, Key>
 
+type ScopeVariables<Scope extends InferdiScope, Key extends string> =
+  InferdiHonoScopeEnv<Scope, Key>['Variables']
+
+type ExposedVariables<Variables, Scope extends InferdiScope, Key extends string> =
+  Variables extends object
+    ? Omit<Variables, Key> & ScopeVariables<Scope, Key>
+    : ScopeVariables<Scope, Key>
+
+// The selected variable is overwritten before setup and cleanup hooks run.
+type ExposedEnv<E extends Env, Scope extends InferdiScope, Key extends string> =
+  E extends Env ? Omit<E, 'Variables'> & Env & {
+    Variables: ExposedVariables<E['Variables'], Scope, Key>
+  } : never
+
+type IncompatibleSlot<Variables, Scope extends InferdiScope, Key extends string> =
+  Variables extends object ? {
+    [K in Key & keyof Variables]: Scope extends Variables[K] ? never : K
+  }[Key & keyof Variables] : never
+
+type CheckSlot<E extends Env, Scope extends InferdiScope, Key extends string> =
+  [IncompatibleSlot<E['Variables'], Scope, Key>] extends [never] ? unknown : {
+    readonly 'InferDI scope is incompatible with the existing Hono variable':
+      IncompatibleSlot<E['Variables'], Scope, Key>
+  }
+
+type CreateScope<Root, Scope, E extends Env> = (
+  root: Root,
+  context: Context<E>
+) => MaybePromise<Scope>
+
 /**
  * Options for {@link inferdiHono}.
  *
@@ -100,12 +135,12 @@ export type InferdiHonoEnv<
  * @template Key   - The context variable key.
  * @template Scope - The per-request scope type.
  */
-export interface InferdiHonoOptions<
+export type InferdiHonoOptions<
   Root extends InferdiRoot,
-  E extends Env,
-  Key extends string,
+  E extends Env = Env,
+  Key extends string = 'di',
   Scope extends InferdiScope = InferdiScopeOf<Root>,
-> {
+> = {
   /** The root container. It is never disposed by this middleware. */
   readonly container: Root
   /** Hono context variable key. Defaults to `'di'`. */
@@ -114,24 +149,21 @@ export interface InferdiHonoOptions<
    * Overrides how a request scope is created. Defaults to
    * `root.createScope()`. May be async.
    */
-  readonly createScope?: (
-    root: Root,
-    context: Context<E>
-  ) => MaybePromise<Scope>
+  readonly createScope?: CreateScope<Root, Scope, E>
   /**
    * Optional hook to hydrate the freshly created scope before route handlers
    * can read it from `c.var`.
    */
   readonly setupScope?: (
     scope: Scope,
-    context: Context<E>
+    context: TypedContext<E, Scope, Key>
   ) => MaybePromise<void>
   /**
    * Overrides request-scope disposal. Defaults to `scope.dispose()`.
    */
   readonly disposeScope?: (
     scope: Scope,
-    context: Context<E & InferdiHonoScopeEnv<Scope, Key>>
+    context: TypedContext<E, Scope, Key>
   ) => MaybePromise<void>
   /**
    * Controls whether the middleware disposes the request scope after `next()`.
@@ -140,7 +172,7 @@ export interface InferdiHonoOptions<
   readonly autoDispose?:
     | boolean
     | ((
-        context: Context<E & InferdiHonoScopeEnv<Scope, Key>>
+        context: TypedContext<E, Scope, Key>
       ) => MaybePromise<boolean>)
   /**
    * Optional sink for disposal failures. If it returns normally, the disposal
@@ -149,17 +181,25 @@ export interface InferdiHonoOptions<
    */
   readonly onDisposeError?: (
     error: unknown,
-    context: Context<E & InferdiHonoScopeEnv<Scope, Key>>
+    context: TypedContext<E, Scope, Key>
   ) => MaybePromise<void>
-}
+} & (InferdiScopeOf<Root> extends Scope ? unknown : {
+  readonly createScope: CreateScope<Root, Scope, E>
+})
 
 type TypedContext<
   E extends Env,
   Scope extends InferdiScope,
   Key extends string,
-> = Context<E & InferdiHonoScopeEnv<Scope, Key>>
+> = Context<ExposedEnv<E, Scope, Key>>
 
 const skippedContexts = new WeakSet<Context>()
+
+function assertScopeSlot(key: string, value: unknown): void {
+  if (value !== undefined && typeof (value as Partial<InferdiScope> | null)?.dispose !== 'function') {
+    throw new Error(`@inferdi/hono: request scope key "${key}" is occupied by a value without dispose(). Choose a different key.`)
+  }
+}
 
 function isPromiseLike<T>(value: T | PromiseLike<T>): value is PromiseLike<T> {
   return (
@@ -286,7 +326,7 @@ export function inferdiHono<
 >(
   options: Omit<InferdiHonoOptions<Root, E, 'di', Scope>, 'key'> & {
     readonly key?: 'di'
-  }
+  } & CheckSlot<E, Scope, 'di'>
 ): MiddlewareHandler<E & InferdiHonoScopeEnv<Scope, 'di'>>
 
 /**
@@ -306,7 +346,7 @@ export function inferdiHono<
 >(
   options: InferdiHonoOptions<Root, E, Key, Scope> & {
     readonly key: Key
-  }
+  } & CheckSlot<E, Scope, Key>
 ): MiddlewareHandler<E & InferdiHonoScopeEnv<Scope, Key>>
 
 export function inferdiHono<
@@ -315,13 +355,12 @@ export function inferdiHono<
   Key extends string = string,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
 >(
-  options: InferdiHonoOptions<Root, E, Key, Scope>
-): MiddlewareHandler<E & InferdiHonoScopeEnv<Scope, Key>> {
+  supplied: unknown
+): unknown {
+  const options = supplied as InferdiHonoOptions<Root, E, Key, Scope>
   const root = options.container
   const key = (options.key ?? 'di') as Key
-  const createScope =
-    options.createScope ??
-    ((root: Root) => root.createScope() as Scope)
+  const createScope = options.createScope
   const disposeScope =
     options.disposeScope ??
     ((scope: Scope) => scope.dispose())
@@ -333,16 +372,21 @@ export function inferdiHono<
     (options.autoDispose === undefined || options.autoDispose === true) &&
     options.onDisposeError === undefined
 
-  return async (context, next) => {
-    const typedContext = context as TypedContext<E, Scope, Key>
+  const middleware: MiddlewareHandler<E> = async (context, next) => {
+    const typedContext = context as unknown as TypedContext<E, Scope, Key>
     const setVar = typedContext.set as unknown as (
       key: Key,
       value: Scope | undefined
     ) => void
-    const scopeOrPromise = createScope(root, context as Context<E>)
-    const scope = isPromiseLike(scopeOrPromise)
-      ? await scopeOrPromise
-      : scopeOrPromise
+    assertScopeSlot(key, typedContext.get(key))
+
+    let scope: Scope
+    if (createScope === undefined) {
+      scope = root.createScope() as Scope
+    } else {
+      const result = createScope(root, context)
+      scope = isPromiseLike(result) ? await result : result
+    }
 
     /*
      * Expose the scope before setupScope so setup-failure cleanup hooks
@@ -350,38 +394,37 @@ export function inferdiHono<
      * success path. Route handlers never observe a half-built scope because
      * `next()` has not run yet
      */
-    setVar(key, scope)
+    let exposed = false
+    let previous: Scope | undefined
+    try {
+      // A custom factory can change the slot while creating the scope
+      previous = typedContext.get(key)
+      assertScopeSlot(key, previous)
+      setVar(key, scope)
+      exposed = true
 
-    if (setupScope !== undefined) {
-      try {
-        const setupResult = setupScope(scope, context as Context<E>)
+      if (setupScope !== undefined) {
+        const setupResult = setupScope(scope, typedContext)
         if (isPromiseLike(setupResult)) {
           await setupResult
         }
-      } catch (error) {
-        /*
-         * Setup runs before the response is produced, so the error is surfaced
-         * (Hono routes it to `app.onError()`). Finding 2: surface only the setup
-         * error; cleanup failures go to `onDisposeError`, else are logged —
-         * never aggregated into the thrown error. Clear the exposed scope first
-         * so the error handler never observes a disposed scope
-         */
-        const cleanupErrors: unknown[] = []
-        const disposing = disposeWithErrors(
-          scope,
-          typedContext,
-          disposeScope,
-          onDisposeError,
-          cleanupErrors
-        )
-        if (isPromiseLike(disposing)) {
-          await disposing
-        }
-        skippedContexts.delete(context)
-        setVar(key, undefined)
-        logCleanupErrors(cleanupErrors)
-        throw error
       }
+    } catch (error) {
+      // Preserve the exposure or setup error and report cleanup failures separately
+      const cleanupErrors: unknown[] = []
+      const disposing = disposeWithErrors(
+        scope,
+        typedContext,
+        disposeScope,
+        onDisposeError,
+        cleanupErrors
+      )
+      if (isPromiseLike(disposing)) {
+        await disposing
+      }
+      if (exposed) setVar(key, previous)
+      logCleanupErrors(cleanupErrors)
+      throw error
     }
 
     let routeError: unknown
@@ -397,17 +440,18 @@ export function inferdiHono<
     const routeFailed = hasRouteError || typedContext.error !== undefined
     const skipped = !routeFailed && skippedContexts.has(context)
 
-    if (routeFailed) {
-      skippedContexts.delete(context)
-    }
-
+    let disposed = false
     if (!skipped) {
       if (useDefaultDisposePath) {
         const disposing = disposeDefault(scope)
         if (isPromiseLike(disposing)) {
           await disposing
         }
+        disposed = true
       } else {
+        const visible = typedContext.get(key)
+        if (visible !== scope) setVar(key, scope)
+
         const cleanupErrors: unknown[] = []
         let shouldDispose = autoDispose !== false
 
@@ -442,6 +486,7 @@ export function inferdiHono<
           if (isPromiseLike(disposing)) {
             await disposing
           }
+          disposed = true
         }
 
         /*
@@ -450,7 +495,13 @@ export function inferdiHono<
          * logged — never thrown
          */
         logCleanupErrors(cleanupErrors)
+        if (visible !== scope) setVar(key, visible)
       }
+    }
+
+    // Unwind a shadowed slot before an enclosing middleware resumes.
+    if (disposed && previous !== undefined && typedContext.get(key) === scope) {
+      setVar(key, previous)
     }
 
     // The route error keeps flowing through Hono's normal error handling
@@ -458,4 +509,6 @@ export function inferdiHono<
       throw routeError
     }
   }
+
+  return middleware
 }

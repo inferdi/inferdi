@@ -133,9 +133,9 @@ try {
 
 Los recursos async propiedad del contenedor admiten `await using`, `dispose()` y `Symbol.asyncDispose`. Un `using` síncrono no puede desenvolver una Promise en caché e informa del uso incorrecto.
 
-Antes de lanzar ese error, la liberación síncrona añade un observador de rechazo a la Promise nativa en caché para que un fallo posterior no llegue a `unhandledRejection`. No espera la Promise ni asimila un thenable personalizado.
+Durante la liberación síncrona, InferDI intenta observar los rechazos de las promesas nativas en caché y de las devueltas por un método de liberación que ya se ha llamado. Los thenables personalizados no se inician.
 
-Una inicialización singleton o scoped rechazada permanece en la caché; InferDI no la reintenta. Si una dependencia posterior falla durante el preflight, las inicializaciones ya iniciadas conservan su estado de caché y su propietario.
+Una inicialización singleton o scoped rechazada permanece en la caché; InferDI no la reintenta. Si una dependencia posterior falla durante el preflight, las inicializaciones ya iniciadas conservan su estado de caché y su propietario. InferDI intenta observar los rechazos de las inicializaciones de clases y factorías ya consultadas. Las promesas suministradas mediante `registerValue()`, entradas de scope o `.override()` siguen siendo responsabilidad del llamador.
 
 El fallo de una dependencia puede propagarse por varias Promises de inicialización en caché. La liberación asíncrona informa una sola vez del mismo objeto `Error`; los objetos distintos siguen siendo causas distintas de `AggregateError`, incluso con mensajes iguales.
 
@@ -160,7 +160,9 @@ En el nivel superior, `getAsync('dbPromise')` sigue la semántica await de JavaS
 
 ## Límites dinámicos
 
-- Pasa tuplas readonly a `registerAsyncFactory` y a `registerClass` cuando la tupla pueda seleccionar una clave async. InferDI clasifica las posiciones async una vez y conserva la referencia a la tupla. Los literales inline se infieren como readonly.
+- Si una posición opcional, un parámetro rest o una unión de tuplas permite tanto la ruta síncrona como la asíncrona, resuelve la clase con `getAsync()`. Su acompañante tiene el tipo `Lazy<Class> | AsyncLazy<Class>`. La clase es siempre asíncrona si cada variante de la tupla tiene una posición obligatoria que siempre selecciona una clave asíncrona.
+- Cada dependencia posicional presente debe ser una clave string o symbol. Con `exactOptionalPropertyTypes` desactivado, usa una unión de tuplas de distintas longitudes, como `readonly [] | readonly ["db"]`, para representar las omisiones.
+- Pasa tuplas readonly a `registerAsyncFactory` y a `registerClass` cuando la tupla pueda seleccionar una clave async. InferDI guarda el orden de las claves de dependencia al registrar el servicio. Los literales inline se infieren como readonly.
 - Los ciclos declarativos y las infracciones de lifetime en frío fallan durante el preflight síncrono. Las llamadas mediante un contenedor capturado después de un límite Promise crean aristas dinámicas fuera de ese análisis.
 - `AsyncLazy<T>` difiere la resolución; no añade reintentos, cancelación ni rollback.
 - Si una dependencia posterior falla durante el preflight, las inicializaciones anteriores conservan su caché y propiedad. Un transient async ya iniciado puede continuar sin un teardown handle.
@@ -189,3 +191,5 @@ container.get('database') // [!code error]
 const database = await container.getAsync('database')
 //    ^?
 ```
+
+El resolver de una fábrica con tupla comprueba las lecturas contra su propio registro, incluso después de `await`. Una lectura desde un contenedor capturado por separado aún se puede comprobar como operación de DI. Desarrollo puede desconocer qué inicialización asíncrona la solicitó.

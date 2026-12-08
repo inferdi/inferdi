@@ -1,6 +1,10 @@
+---
+description: "Installiere InferDI, löse deinen ersten typisierten Service auf und richte Request-Scopes sowie die Laufzeitwahl für Entwicklung und Produktion ein."
+---
+
 # Schnellstart
 
-Beginne mit zwei gewöhnlichen Klassen und einer expliziten Registrierungskette. Request-Scopes kommen hinzu, sobald der grundlegende Graph steht.
+Baue ein Benutzerverzeichnis, rufe es über seinen Schlüssel ab und gib jeder Anfrage ihren eigenen Kontext.
 
 ## Installieren
 
@@ -20,54 +24,51 @@ yarn add @inferdi/inferdi
 
 :::
 
+Verwende TypeScript 5.2 oder neuer. Die Befehle für Bun und Deno findest du unter [Installation](./installation).
+
 ## Den Graphen aufbauen
 
-<<< ../../../snippets/quick-start-sync.ts
+Registriere in `quick-start-sync.ts` die Map mit den Namen und gib ihren Schlüssel im Abhängigkeitstupel an. InferDI übergibt die Map an den Konstruktor von `UserDirectory`.
 
-`UserService` importiert InferDI nicht. Der Kompositionscode wählt `Logger`, benennt beide Registrierungen und legt die Reihenfolge der Konstruktorargumente fest. Der zurückgegebene Typ von `root` kennt nun beide Services.
+<<< ../../../snippets/quick-start-sync.ts#graph
 
-Änderst du den Konstruktor, ohne den Graphen anzupassen, schlägt die Registrierung direkt beim Zusammenstellen der Anwendung fehl:
+## Einen typisierten Service abrufen {#services-auflosen}
+
+Füge diese Zeilen in derselben Datei hinzu. TypeScript leitet `UserDirectory` aus dem Schlüssel `'users'` ab. Beim Ausführen mit deiner TypeScript-Toolchain gibt der Aufruf `Ada` aus.
+
+<<< ../../../snippets/quick-start-sync.ts#resolve
+
+Ändere das Abhängigkeitstupel in der Registrierung zu `['userName']`. TypeScript markiert die Registrierung im Editor oder beim Aufruf von `tsc`, weil im Graphen `'userNames'` steht.
 
 ```ts twoslash
-// @errors: 2345
+// @errors: 2554
 import { Container } from '@inferdi/inferdi'
 
-class Logger {
-  info(message: string) {}
-}
-
-class UserService {
-  constructor(readonly logger: Logger, readonly region: string) {}
+class UserDirectory {
+  constructor(private readonly names: ReadonlyMap<string, string>) {}
 }
 
 new Container()
-  .registerClass('logger', Logger, [])
-  .registerClass('users', UserService, ['logger']) // [!code error]
+  .registerValue('userNames', new Map([['u1', 'Ada']]))
+  .registerClass('users', UserDirectory, ['userName']) // [!code error]
 ```
 
-Genau das bedeutet, den Graphenzustand im Typ abzubilden: Registrierungen verfeinern den Containertyp, und spätere Operationen müssen zum bereits deklarierten Graphen passen.
+Setze das Tupel auf `['userNames']` zurück, bevor du weitermachst.
 
-## Services auflösen
+## Das Verzeichnis teilen und jede Anfrage abgrenzen {#lebensdauern-wahlen}
 
-`root.get('users')` liefert synchron einen `UserService`. Die Standardlebensdauer ist Singleton; wiederholte Aufrufe liefern daher dieselbe gecachte Instanz.
+`'users'` bleibt beim Standard `singleton`. Wiederholte Zugriffe verwenden dasselbe Verzeichnis, auch aus Kind-Scopes. Die Request-ID ändert sich pro Anfrage. Deklariere sie als Scope-Eingabe und verwende `scoped` für eine `RequestUsers`-Instanz pro Anfrage.
 
-Anfragedaten benötigen eine kürzere Lebensdauer. Deklariere sie als Scope-Eingabe und übergib sie beim Öffnen eines Kind-Scopes:
+Speichere diese Datei als `quick-start-scope.ts` neben der ersten.
 
 <<< ../../../snippets/quick-start-scope.ts
 
-Der `finally`-Block schließt das Kind auch bei einem Fehler. `scope.dispose()` gibt den scoped `RequestLog` frei; der übergebene Wert `request` bleibt in der Verantwortung der Anwendung. Unterstützt deine TypeScript-Toolchain Explicit Resource Management, kannst du stattdessen `await using` verwenden.
+`await handle('req-1', 'u1')` liefert `{ requestId: 'req-1', name: 'Ada' }`. Der `finally`-Block schließt den Kind-Scope auch bei einem Fehler. Die zurückgegebenen Daten dürfen den Scope überleben. Das gemeinsame Verzeichnis gehört dem Root-Container, den du beim Beenden der Anwendung schließt. `transient` erzeugt bei jeder Auflösung eine neue Instanz. [Scope-Eingaben](../core/scope-inputs) · [Scopes und Freigabe](../core/scopes)
 
-## Lebensdauern wählen
+## Entwicklungsdiagnosen aktivieren
 
-| Lebensdauer | Instanzregel | Cache gehört | Freigabe durch |
-|---|---|---|---|
-| `singleton` | eine Instanz je Registrierungsbesitzer | Root oder Registrierungsbesitzer | diesen Container |
-| `scoped` | eine Instanz je auflösendem Scope | Kind-Scope | diesen Scope |
-| `transient` | eine Instanz je Auflösung | kein Cache | Aufrufer |
+Mit dem npm-Paket und dem Root-Import aus diesem Beispiel kannst du Diagnosen aktivieren, indem du den kompilierten Code mit `node --conditions=development dist/main.js` startest. Ein Beispiel für die Prüfung des Graphen und die Auswahl der Laufzeit beim Deployment findest du unter [Entwicklung und Produktion](./runtime-selection).
 
-Werte aus `registerValue`, `.override()` und Scope-Eingaben bleiben ebenfalls anwendungseigen. Ein Singleton darf nicht direkt von einem scoped oder transienten Service abhängen. InferDI weist diese deklarierte Beziehung im Typsystem zurück und prüft sie im Standardmodus zusätzlich zur Laufzeit.
+## In deiner Anwendung weitermachen {#wie-es-weitergeht}
 
-## Wie es weitergeht
-
-[Warum InferDI?](./why-inferdi) erläutert die Entwurfsentscheidungen, [Typsicherheit](../core/type-safety) die Graphenprüfungen. [Scopes und Freigabe](../core/scopes) erklärt die Ressourcenverantwortung; [Framework-Adapter](../adapters/) verbinden Scopes mit dem Lebenszyklus der Anwendung.
-
+Trenne Services und Verdrahtung im [Composition Root](./composition-root) oder binde typisierte Scopes über die [Framework-Adapter](../adapters/) ein. Die Architektur hinter diesem Ablauf erläutert [Warum InferDI?](./why-inferdi)

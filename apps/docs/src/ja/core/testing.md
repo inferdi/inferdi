@@ -34,6 +34,8 @@ expect(messages).toEqual(['find 42'])
 テストで既存の登録をモックに置き換える必要がある場合は、`.override()` を使用します。
 
 ```ts
+import { Container } from '@inferdi/inferdi/testing'
+
 function buildContainer() {
   return new Container()
     .registerClass('logger', ConsoleLogger, [])
@@ -46,7 +48,18 @@ const c = buildContainer()
   .override('db', mockDb)
 ```
 
-オーバーライドの値は、元々登録された型に代入可能でなければなりません。存在しないキーや互換性のないモックは TypeScript エラーになります。
+置き換えの値は、候補となるすべてのキーについて、登録済みのサービス型に代入できる必要があります。サービスごとに異なる値が必要な場合は、`.override()` を呼ぶ前にキーの型を絞り込んでください。
+
+```ts
+const app = new Container()
+  .registerFactory('port', (): number => 80)
+  .registerFactory('host', (): string => 'localhost')
+
+function replace(key: 'port' | 'host') {
+  if (key === 'port') return app.override(key, 8080)
+  return app.override(key, 'test')
+}
+```
 
 ## 型付き Provider
 
@@ -70,10 +83,10 @@ const providers: TestProviders = {
 
 ```ts
 const logger = c.get('logger')
-c.override('logger', mockLogger)
+c.override('logger', mockLogger) // LATE_OVERRIDE
 ```
 
-2 行目は、singleton 値がこのコンテナのローカルキャッシュにすでに存在するため例外をスローします。このガードは意図的にキャッシュだけを確認し、現在のスコープにキャッシュされた scoped 値、`registerValue`、および 2 回目のオーバーライドも検出します。変更可能な strict モードでは、transient の解決や、子コンテナ経由で解決された祖先所有の値はローカルにキャッシュされないため追跡されません。固定 scope は委譲された singleton をローカルキャッシュへ反映でき、起動後の変更をサポートしません。すでに返された transient は呼び出し側に残り、以後の解決はモックを返します。これは遅いオーバーライドを推奨するものではありません。グラフの分裂を避けるため、すべてのオーバーライドをグラフの解決前に適用してください。
+開発ランタイムは初期化中やキャッシュ済みのサービスの上書きを拒否します。キャッシュ済みの利用側が依存を読み取った場合、依存自体が transient でも拒否されることがあります。上書きを止める記録が残らない読み取りもあります。別の依存が必要なテストには新しいグラフまたはスコープを作成してください。
 
 ## 所有権
 
@@ -88,3 +101,36 @@ const scope = root.createScope().override('db', mockDb)
 ```
 
 ルートおよび兄弟スコープは変更されません。親レベルのオーバーライドは、通常の親ルックアップを通じて参照できます。
+
+## ランタイムの選択
+
+グラフの検証例とビルドの確認手順は、[開発用と本番用のランタイム](../guide/runtime-selection)を参照してください。
+
+アプリケーションが内部で `new Container()` を呼ぶ場合、`NODE_OPTIONS=--conditions=development` を付けて Vitest を起動します。型を絞って置き換える前に、作成されたオブジェクトのコンストラクターを確認してください。
+
+```ts
+import { Container, type ModuleContainer, type Spec } from '@inferdi/inferdi'
+import { Container as Testing } from '@inferdi/inferdi/testing'
+
+type Config = { port: Spec<number> }
+type Address = { address: Spec<string> }
+
+const services = (c: ModuleContainer<Config>) =>
+  c.registerFactory('address', (r) => `:${r.get('port')}`)
+
+const fixture = new Testing()
+  .registerFactory('port', () => 80)
+  .use(services)
+  .override('port', 81)
+fixture.get('address') // ':81'
+
+function buildApp() {
+  return new Container().registerFactory('port', () => 80).use(services)
+}
+
+const app = buildApp()
+if (app.constructor !== Testing) throw new Error('Run with --conditions=development')
+const appFixture = app as Testing<Config & Address>
+appFixture.override('port', 82)
+appFixture.get('address') // ':82'
+```

@@ -11,7 +11,7 @@ export default defineConfig({
     execArgv: ['--expose-gc'],
     coverage: {
       provider: 'v8',
-      include: ['src/Container.ts'],
+      include: ['src/**/*.ts'],
       reporter: ['text', 'lcov', 'html'],
       thresholds: {
         lines: 100,

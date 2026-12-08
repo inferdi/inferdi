@@ -5,7 +5,7 @@
 ## Install
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/fastify fastify
+pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ```
 
 ```ts
@@ -33,6 +33,7 @@ class Users {
 }
 
 const root = new Container()
+  .registerValue('health', { check: () => ({ status: 'ok' }) })
   .declareScopeInputs<{ request: RequestContext }>()
   .registerClass('users', Users, ['request'], 'scoped')
 const app = Fastify()
@@ -58,7 +59,7 @@ declare module 'fastify' {
 
 await app.register(inferdiFastify, {
   container: root,
-  createScope: (_root, request) => openRequestScope(request),
+  createScope: (_root: RootContainer, request: FastifyRequest) => openRequestScope(request),
   disposeRootOnClose: true
 })
 
@@ -106,7 +107,7 @@ Root-only mode installs no request decoration and no request lifecycle hooks.
 - Setup failure disposes the half-built scope and surfaces only the original setup error.
 - Cleanup hooks observe `request.di` while they run.
 - A failed request ignores `skipInferdiDispose` and still disposes, subject to `autoDispose`.
-- Client abort cleanup runs in `onRequestAbort` after a scope has been exposed.
+- If the client disconnects before the native response finishes, its `close` event triggers cleanup. When setup is still pending, the adapter releases the scope once setup settles without handing it to the route.
 - Root disposal errors propagate through `fastify.close()` only when `disposeRootOnClose` is enabled.
 
 With `autoDispose: false` or a predicate returning `false`, `request.di` remains available after response or abort cleanup so application code can dispose the retained scope.

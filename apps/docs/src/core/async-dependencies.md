@@ -140,9 +140,9 @@ try {
 
 `await using`, `dispose()`, and `Symbol.asyncDispose` support owned async resources. Sync `using` cannot unwrap a cached Promise and reports the misuse.
 
-Sync disposal attaches a rejection observer to a cached native Promise before throwing that misuse error, which prevents a later rejection from reaching `unhandledRejection`. It does not await the Promise or assimilate a custom thenable.
+During synchronous disposal, InferDI makes a best-effort attempt to observe rejections from cached native Promises and native Promises returned by a disposer it already called. A custom thenable is left unstarted.
 
-A rejected singleton or scoped initialization remains cached. InferDI does not retry it. Rebuild the root or open a new scope when retry belongs to the application lifecycle. If a later dependency fails during preflight, earlier initializations retain their cache and ownership state.
+A rejected singleton or scoped initialization remains cached. InferDI does not retry it. Rebuild the root or open a new scope when retry belongs to the application lifecycle. If a later dependency fails during preflight, earlier initializations retain their cache and ownership state. InferDI observes rejections from already-read factory and class initializations on a best-effort basis. Promise values supplied through `registerValue()`, scope inputs, or `.override()` remain the caller’s responsibility.
 
 Dependency failure can propagate through several cached initialization Promises. Async disposal reports the same `Error` object once; distinct error objects remain distinct `AggregateError` causes, including objects with equal messages.
 
@@ -167,7 +167,9 @@ At the top-level, `getAsync('dbPromise')` follows JavaScript await semantics and
 
 ## Dynamic Boundaries
 
-- Pass readonly dependency tuples to `registerAsyncFactory` and to `registerClass` when the tuple may select an async key. InferDI classifies async positions once and retains the tuple reference. Inline literals infer readonly tuples.
+- If an optional position, a variadic rest, or a union of tuples can select both sync and async paths, resolve the class with `getAsync()`. Its companion has type `Lazy<Class> | AsyncLazy<Class>`. A class is guaranteed async when every tuple variant has a required position that always selects an async key.
+- Every present positional dependency must be a string or symbol key. With `exactOptionalPropertyTypes` disabled, use a union of lengths such as `readonly [] | readonly ["db"]` for omitted dependencies.
+- Pass readonly dependency tuples to `registerAsyncFactory` and to `registerClass` when the tuple may select an async key. InferDI records the order of the dependency keys at registration time. Inline literals infer readonly tuples.
 - Declarative cycles and cold lifetime violations fail during synchronous preflight. Calls through a captured container after a Promise boundary create dynamic edges outside that analysis.
 - `AsyncLazy<T>` defers resolution; it does not add retry, cancellation, or rollback.
 - An already-started async transient may continue without a teardown handle if a later dependency fails during preflight.
@@ -195,3 +197,5 @@ container.get('database') // [!code error]
 const database = await container.getAsync('database')
 //    ^?
 ```
+
+A deps-aware factory’s resolver checks reads against its own registration, including retained reads after `await`. A read through a separately captured container can still be checked as a DI operation. Development may not be able to identify which asynchronous initialization requested it.

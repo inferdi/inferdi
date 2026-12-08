@@ -1,6 +1,6 @@
 # Erreurs
 
-InferDI signale explicitement les mauvais usages du graphe et du cycle de vie. Garde ces messages visibles dans les tests pour détecter tôt les erreurs d’enregistrement.
+Voici des exemples de diagnostics en développement. Le message commence par un code comme `InferDI [KEY_COLLISION]` et peut indiquer l’opération, la clé et le chemin de résolution. La production conserve les erreurs nécessaires à l’exécution, par exemple une clé introuvable. Exécute le graphe en développement pour diagnostiquer les violations du contrat DI.
 
 | Déclencheur | Forme du message |
 |---|---|
@@ -9,7 +9,11 @@ InferDI signale explicitement les mauvais usages du graphe et du cycle de vie. G
 | Résolution via un ancêtre libéré | `Ancestor container is disposed (key: "k")` |
 | `createScope()` après libération | `Cannot create scope from a disposed container` |
 | Enregistrement après libération | `Cannot register on a disposed container (key: "k")` |
-| Résolution scoped depuis la racine avec `fast: false` | `Scoped "k" cannot be resolved from the root container. Use createScope().` |
+| Clé enregistrée en double | `Key "k" is already registered or supplied as a scope input` |
+| Le service et son accès différé partagent une clé | `Registration key and lazy key both use "k"` |
+| Une résolution héritée entre en conflit avec un enregistrement local | `Inherited resolution conflicts with local key "k"` |
+| Une résolution héritée entre en conflit avec une entrée du scope | `Inherited resolution conflicts with scope input "k"` |
+| Résolution scoped depuis la racine avec  | `Scoped "k" cannot be resolved from the root container. Use createScope().` |
 | Violation de durée de vie d’un singleton | `Singleton "x" cannot depend on scoped "y"...` |
 | Cycle synchrone | `Circular dependency detected: a -> b -> a...` |
 | Libération synchrone d’une ressource asynchrone | `Sync [Symbol.dispose] called on a resource whose .dispose() returned a Promise...` |
@@ -17,22 +21,13 @@ InferDI signale explicitement les mauvais usages du graphe et du cycle de vie. G
 | Substitution trop tardive | `Cannot override "k" because it has already been resolved...` |
 | Substitution sur un conteneur libéré | `Cannot override on a disposed container (key: "k")` |
 
-Avant de signaler un usage incorrect, la libération synchrone observe le rejet d’une promesse native en cache. Un rejet ultérieur ne devient pas un `unhandledRejection`, mais la libération synchrone ne peut toujours ni attendre ni fermer la ressource. Elle n’appelle pas `.then()` sur une valeur personnalisée de type promesse.
+Pendant la libération synchrone, InferDI observe si possible le rejet des promesses natives en cache et de celles renvoyées par un appel de libération déjà effectué. Les objets thenable personnalisés ne sont pas démarrés.
 
 Pendant la libération asynchrone, une dépendance échouée et ses consommateurs peuvent rejeter avec le même objet `Error`. InferDI ne le signale qu’une fois. Des objets distincts restent des causes distinctes dans `AggregateError`, même avec le même message.
 
 ## Cycles de fabriques asynchrones
 
-Les relations déclarées dans `registerAsyncFactory(..., deps, ...)` sont résolues lors d’une vérification synchrone préalable. Le contrôle de cycles existant les refuse avant le démarrage du corps des fabriques.
-
-Les cycles créés après une frontière de promesse ne sont pas détectés. Cela comprend les appels depuis des callbacks `registerFactory` de valeur promesse et les conteneurs capturés utilisés après `await`. Si les deux côtés s’attendent, la promesse reste indéfiniment en attente.
-
-Corrige ces cycles dans l’architecture :
-
-- isoler l’initialisation partagée
-- déplacer un côté vers un service initialisé plus tôt
-- réserver `Lazy<singleton>` aux relations singleton synchrones
-- ajouter en développement un délai de surveillance autour des `await` de premier niveau suspects
+Le développement détecte les cycles synchrones lors de la résolution préalable et peut signaler les cycles d’attente établis par une adoption de Promise observable. Les attentes indirectes dans des continuations asynchrones peuvent lui échapper même si l’initialisation reste bloquée. Extrais l’initialisation commune vers une dépendance résolue plus tôt.
 
 ## Erreurs de libération des adaptateurs
 
@@ -40,3 +35,7 @@ Les erreurs de libération survenant après production de la réponse ne sont ja
 
 Les échecs de setup sont différents : l’erreur d’origine est exposée, tandis qu’une erreur supplémentaire de libération est signalée séparément, sans être agrégée à l’erreur exposée.
 
+
+Le développement détecte les cycles synchrones et les violations de durée de vie dans un même arbre, y compris pour les services de courte durée en cache. Utilise `getAsync()` pour les services asynchrones déclaratifs.
+
+Le résolveur d’une fabrique munie d’un tuple vérifie les lectures d’après son propre enregistrement, y compris après `await`. Une lecture via un conteneur capturé séparément reste vérifiable en tant qu’opération DI. Le développement ne peut pas toujours identifier l’initialisation asynchrone qui l’a demandée.

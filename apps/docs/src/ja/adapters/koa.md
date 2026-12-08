@@ -5,14 +5,15 @@
 ## インストール
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/koa koa
-pnpm add -D @types/koa
+pnpm add @inferdi/inferdi @inferdi/koa koa@^3
+pnpm add -D @types/koa@^3
 ```
 
 ```ts
 import Koa from 'koa'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
-import { inferdiKoa, type InferdiKoaState } from '@inferdi/koa'
+import { inferdiKoa } from '@inferdi/koa'
 ```
 
 ## リクエストスコープ
@@ -20,7 +21,7 @@ import { inferdiKoa, type InferdiKoaState } from '@inferdi/koa'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
   ip: string
 }
 
@@ -37,20 +38,11 @@ const root = new Container()
   .registerClass('users', Users, ['request'], 'scoped')
 const openRequestScope = (request: RequestContext) =>
   root.createScope({ request })
-type RequestScope = ReturnType<typeof openRequestScope>
 
-declare module 'koa' {
-  interface DefaultState {
-    di: RequestScope
-  }
-}
-
-const app = new Koa()
-
-app.use(inferdiKoa({
+const app = new Koa().use(inferdiKoa({
   container: root,
   createScope: (_root, ctx) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: ctx.get('x-user-id') || undefined,
     ip: ctx.ip
   })
@@ -64,30 +56,32 @@ app.use(async (ctx) => {
 
 ## カスタム state キー
 
+上流のミドルウェアがすでに `di` を使っている場合、スコープには `requestScope` を指定します。ハンドラーでは両方の値がそれぞれの型を保ちます。
+
 ```ts
-import type { DefaultState, ParameterizedContext } from 'koa'
-import { type InferdiKoaState } from '@inferdi/koa'
-
-type AppState =
-  & DefaultState
-  & InferdiKoaState<RequestScope, 'container'>
-
-type AppContext = ParameterizedContext<AppState>
-
-app.use(inferdiKoa({
-  container: root,
-  key: 'container',
-  createScope: (_root, ctx) => openRequestScope({
-    requestId: crypto.randomUUID(),
-    userId: ctx.get('x-user-id') || undefined,
-    ip: ctx.ip
+const app = new Koa<{di: string}>()
+  .use(async (ctx, next) => {
+    ctx.state.di = 'upstream'
+    await next()
   })
-}))
-
-app.use(async (ctx: AppContext) => {
-  ctx.body = await ctx.state.container.get('users').profile('42')
-})
+  .use(inferdiKoa({
+    container: root,
+    key: 'requestScope',
+    createScope: (_root, ctx) => openRequestScope({
+      requestId: randomUUID(),
+      userId: ctx.get('x-user-id') || undefined,
+      ip: ctx.ip
+    })
+  }))
+  .use(async (ctx) => {
+    ctx.body = {
+      source: ctx.state.di.toUpperCase(),
+      user: await ctx.state.requestScope.get('users').profile('42')
+    }
+  })
 ```
+
+アダプターはスコープの作成前と公開前に選択されたキーを確認します。`undefined` と呼び出し可能な `dispose()` を持つ値を受け入れます。それ以外の値は保持したまま、衝突したキーをエラーで知らせます。ファクトリがスコープを作成済みの場合は、公開失敗時の手順で解放してからエラーを報告します。 この場合、`disposeScope` では引数の `scope` を使います。コンテキストには前段の値が残っています。
 
 ## オプション
 
@@ -100,6 +94,8 @@ app.use(async (ctx: AppContext) => {
 | `disposeScope`   | `scope.dispose()`       | カスタムの破棄。                             |
 | `autoDispose`    | `true`                  | `false` または `false` を返す述語は所有権を移譲します。 |
 | `onDisposeError` | `ctx.app.emit('error')` | クリーンアップ失敗のシンク。                       |
+
+`setupScope` では、`ctx.state[key]` から新しいスコープを取得できます。他の状態フィールドとコンテキスト拡張の型はそのままです。
 
 ## ストリーミング
 
@@ -126,6 +122,8 @@ app.use(async (ctx) => {
 })
 ```
 
-ダウンストリームのエラーは常にスコープを破棄します。成功したスキップ済みリクエストはアプリケーション所有になります。
+自動破棄が有効なら、観測できた後続ミドルウェアのエラーは skip を上書きします。`autoDispose: false` では引き渡し後のスコープをアプリケーションが所有します。
 
 `skipInferdiDispose(ctx)` を一度呼ぶと、異なる state キーを使うものも含め、そのリクエストのすべての InferDI ミドルウェアインスタンスに適用されます。保持した各スコープはアプリケーション側で破棄する必要があります。
+
+同じキーを使うクリーンアップフックは順番に実行され、完了まで自身のスコープを参照できます。その後、以前の値が復元されます。動的キーを使うときは、サービスを取得する前にスコープの有無を確認してください。

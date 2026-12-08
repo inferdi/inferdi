@@ -9,13 +9,14 @@ import {
   type LazySpec,
   type Lifetime,
   type Module,
+  type ModuleContainer,
   type ScopeInputMap,
   type Spec,
   type SpecMap,
   type WithRequirements
-} from '../src/Container'
+} from '../src/development'
 // @ts-expect-error — RegistrationKind was removed in v6
-import type {RegistrationKind} from '../src/Container'
+import type {RegistrationKind} from '../src/development'
 
 void ({} as RegistrationKind)
 
@@ -91,6 +92,337 @@ describe('Phase 4 — Container.Resolve', () => {
   })
 })
 
+describe('dynamic registration keys', () => {
+  it('reserves branded dynamic keys without exposing them as known entries', () => {
+    type TenantKey = `tenant:${string}` & {readonly brand: unique symbol}
+    const token = Symbol('static')
+    function check(key: TenantKey) {
+      const graph = new Container().registerValue(token, 1)
+        .registerValue(key, 2)
+      expectTypeOf(graph.has(key)).toEqualTypeOf<boolean>()
+      expectTypeOf(graph.get(token)).toEqualTypeOf<1>()
+      // @ts-expect-error — a brand does not identify a single runtime key
+      graph.get(key)
+      // @ts-expect-error — a second key of the same domain may collide
+      graph.registerValue(key, 3)
+      // @ts-expect-error — a possible registration is not an override target
+      graph.override(key, 2)
+    }
+    void check
+  })
+
+  it('preserves a numeric-looking string key in either registration order', () => {
+    function build(key: 'a' | 'b') {
+      const exactFirst = new Container().registerValue('-1', 42).registerValue(key, true)
+      const dynamicFirst = new Container().registerValue(key, true).registerValue('-1', 42)
+
+      expectTypeOf(exactFirst.get('-1')).toEqualTypeOf<42>()
+      expectTypeOf(dynamicFirst.get('-1')).toEqualTypeOf<42>()
+      // @ts-expect-error — the service is a number
+      const exactFirstString: string = exactFirst.get('-1')
+      // @ts-expect-error — the service is a number
+      const dynamicFirstString: string = dynamicFirst.get('-1')
+      void [exactFirstString, dynamicFirstString]
+
+      const inline = new Container().registerValue('-1', 42)
+        .use((c) => c.registerValue(key, true))
+      const selected: Module<{}, {}, typeof key> = (c) => c.registerValue(key, true)
+      const named = new Container().registerValue('-1', 42).use(selected)
+      const child = named.createScope().registerValue('c', 'free')
+
+      expectTypeOf(inline.get('-1')).toEqualTypeOf<42>()
+      expectTypeOf(named.get('-1')).toEqualTypeOf<42>()
+      expectTypeOf(child.get('-1')).toEqualTypeOf<42>()
+      expectTypeOf(child.get('c')).toEqualTypeOf<'free'>()
+      expectTypeOf<Container.Resolve<typeof child>>().toEqualTypeOf<{'-1': 42; c: 'free'}>()
+      // @ts-expect-error — the exact key is already registered
+      child.registerValue('-1', 0)
+      // @ts-expect-error — the first candidate is reserved
+      child.registerValue('a', 0)
+      // @ts-expect-error — the second candidate is reserved
+      child.registerValue('b', 0)
+      // @ts-expect-error — a reserved key may be absent
+      child.get('a')
+      // @ts-expect-error — a reserved key may be absent
+      child.get('b')
+    }
+    void build
+  })
+
+  it('keeps definite services readable and reserves every possible key', () => {
+    function build(key: 'a' | 'b', next: 'd' | 'e', other: 'a' | 'b') {
+      const app = new Container().registerValue('fixed', 1)
+        .registerValue(key, 42)
+        .registerValue(next, true)
+        .registerValue('c', 'fresh')
+      expectTypeOf(app.get('fixed')).toEqualTypeOf<1>()
+      expectTypeOf(app.getAsync('c')).toEqualTypeOf<Promise<'fresh'>>()
+      expectTypeOf<Container.ReadyKeys<typeof app>>().toEqualTypeOf<'fixed' | 'c'>()
+      expectTypeOf<Container.SyncReadyKeys<typeof app>>().toEqualTypeOf<'fixed' | 'c'>()
+      expectTypeOf<Container.Resolve<typeof app>>().toEqualTypeOf<{fixed: 1; c: 'fresh'}>()
+      expectTypeOf<Container.ResolveUnwrapped<typeof app>>().toEqualTypeOf<{fixed: 1; c: 'fresh'}>()
+      expectTypeOf<Container.Providers<typeof app>>().toEqualTypeOf<{
+        fixed: () => 1
+        c: () => 'fresh'
+      }>()
+      // @ts-expect-error — flattened service helpers expose only known keys
+      type PossibleValue = Container.UnwrappedValue<typeof app, 'b'>
+      // @ts-expect-error — the selected member is unknown
+      app.get('a')
+      // @ts-expect-error — a type match does not identify the selected runtime key
+      app.get(other)
+      // @ts-expect-error — the selected member is unknown
+      app.getAsync('b')
+      // @ts-expect-error — even a possible registration can collide
+      app.registerValue('a', 'duplicate')
+      // @ts-expect-error — possible keys accumulate across calls
+      app.registerValue('e', 'duplicate')
+      // @ts-expect-error — scope inputs cannot shadow possible registrations
+      app.declareScopeInputs<{b: number}>()
+      // @ts-expect-error — a possible key is not a valid override target
+      app.override('b', 42)
+      // @ts-expect-error — a possible key is not a valid constructor dependency
+      app.registerClass('consumer', class { constructor(readonly value: number) {} }, ['b'])
+      // @ts-expect-error — a possible key is not a valid declarative factory dependency
+      app.registerFactory('consumer', () => 1, ['b'])
+      // @ts-expect-error — a possible key is not a valid async dependency
+      app.registerAsyncFactory('consumer', (value: number) => value, ['b'])
+      app.registerFactory('closure', (c) => {
+        // @ts-expect-error — the resolver only reads definite registrations
+        c.get('b')
+        // @ts-expect-error — the closure still sees reservations for collision checks
+        c.registerValue('b', 0)
+        return c.get('fixed')
+      })
+      return app
+    }
+    const app = build('a', 'd', 'b')
+    // @ts-expect-error — a non-generic build cannot prove the caller's key
+    app.get('b')
+  })
+
+  it('distinguishes broad string, broad symbol and pattern keys from exact keys', () => {
+    function build(
+      key: string,
+      symbolKey: symbol,
+      pattern: `plugin:${string}`,
+      otherPattern: `other:${string}`
+    ) {
+      const token = Symbol('exact')
+      const strings = new Container().registerValue(key, 1).registerValue(token, 2)
+      const symbols = new Container().registerValue(symbolKey, 1).registerValue('exact', 2)
+      const plugins = new Container().registerValue(pattern, 1).registerValue('config', 2)
+      expectTypeOf(strings.get(token)).toEqualTypeOf<2>()
+      expectTypeOf(symbols.get('exact')).toEqualTypeOf<2>()
+      expectTypeOf(plugins.get('config')).toEqualTypeOf<2>()
+      // @ts-expect-error — a broad registration does not guarantee its key
+      strings.get(key)
+      // @ts-expect-error — every string might collide
+      strings.registerValue('another', 3)
+      // @ts-expect-error — a broad symbol does not guarantee a unique symbol
+      symbols.get(token)
+      // @ts-expect-error — every symbol might collide
+      symbols.registerClass(token, L, [])
+      // @ts-expect-error — a pattern does not guarantee an instance of the pattern
+      plugins.get('plugin:one')
+      // @ts-expect-error — a literal in the pattern might collide
+      plugins.registerValue('plugin:one', 3)
+      // @ts-expect-error — TypeScript conservatively retains the intersection of the patterns
+      plugins.registerValue(otherPattern, 3)
+    }
+    void build
+  })
+
+  it('keeps literal inference through a generic wrapper', () => {
+    function build<const K extends string | symbol>(key: K) {
+      return new Container().registerValue(key, 42)
+    }
+    const token: unique symbol = Symbol('exact')
+    expectTypeOf(build('a').get('a')).toEqualTypeOf<42>()
+    expectTypeOf(build(token).get(token)).toEqualTypeOf<42>()
+    const key = Math.random() < 0.5 ? 'a' : 'b'
+    // @ts-expect-error — the wrapper preserves uncertainty as well
+    build(key).get('a')
+    // @ts-expect-error — the wrapper keeps the reservation
+    build(key).registerValue('b', 0)
+  })
+
+  it('keeps reservations through both forms of use and through scopes', () => {
+    function compose(key: 'a' | 'b') {
+      const base = new Container().registerValue('fixed', 1)
+        .declareScopeInputs<{request: string}>()
+      const inline = base.use((c) => c.registerValue(key, 42))
+      const child = inline.createScope({request: 'input'}).registerValue('c', true)
+      expectTypeOf(child.get('request')).toEqualTypeOf<string>()
+      expectTypeOf(child.get('c')).toEqualTypeOf<true>()
+      expectTypeOf(child.get('fixed')).toEqualTypeOf<1>()
+      // @ts-expect-error — input provision preserves possible keys
+      child.registerValue('a', 0)
+      // @ts-expect-error — zero-argument scopes preserve possible keys
+      inline.createScope().registerValue('b', 0)
+
+      const needsB: Module<SpecMap<{b: number}>, {}> = (c) => c
+      const addsB: Module<{}, SpecMap<{b: 0}>> = (c) => c.registerValue('b', 0)
+      // @ts-expect-error — a possible key does not meet a module requirement
+      inline.use(needsB)
+      // @ts-expect-error — a definite module output can collide with a possible key
+      inline.use(addsB)
+      // @ts-expect-error — inline modules also check reservations
+      inline.use((c) => c.registerValue('a', 0))
+
+      type Result = SpecMap<{result: true}>
+      // @ts-expect-error — a dynamic registration cannot promise two named outputs
+      const overpromises: Module<{}, SpecMap<{a: 42; b: 42}>> = (c) => c.registerValue(key, 42)
+      void overpromises
+      const addSelected: Module<{}, Result, typeof key> = (c) =>
+        c.registerValue('result', true).registerValue(key, 42)
+      const named = base.use(addSelected)
+      expectTypeOf(named.get('result')).toEqualTypeOf<true>()
+      // @ts-expect-error — named modules preserve reservations
+      named.registerValue('b', 0)
+      // @ts-expect-error — named modules cannot promise a possible key
+      named.get('a')
+      // @ts-expect-error — possible module outputs can collide with definite keys
+      new Container().registerValue('a', 0).use(addSelected)
+      // @ts-expect-error — possible module outputs can collide with other possible keys
+      inline.use(addSelected)
+      const explicit = base.use<{}, Result, typeof key>(addSelected)
+      // @ts-expect-error — the explicit use overload preserves possible outputs
+      explicit.registerValue('b', 0)
+
+      const conditional = base.use((c) => Math.random() < 0.5
+        ? c.registerValue(key, 42)
+        : c)
+      // @ts-expect-error — a reservation in one branch affects later registrations
+      conditional.registerValue('b', 0)
+
+      const second = Math.random() < 0.5 ? 'd' : 'e'
+      const combined = inline.use((c) => c.registerValue(second, true)).createScope()
+      // @ts-expect-error — applying a second module keeps earlier reservations
+      combined.registerValue('b', 0)
+      // @ts-expect-error — applying a second module keeps its reservations
+      combined.registerValue('e', 0)
+    }
+    void compose
+  })
+
+  it('keeps broad and pattern reservations distinct in named module types', () => {
+    function check(broad: string, pattern: `plugin:${string}`) {
+      const addsPlugin: Module<{}, {}, typeof pattern> = (c) => c.registerValue(pattern, 1)
+      const root = new Container().use(addsPlugin).registerValue('config', true)
+      expectTypeOf(root.get('config')).toEqualTypeOf<true>()
+      // @ts-expect-error — applying a module preserves its complete pattern
+      root.registerValue('plugin:one', 2)
+      // @ts-expect-error — a module cannot substitute a different pattern
+      const wrongPattern: Module<{}, {}, `other:${string}`> = addsPlugin
+      // @ts-expect-error — a module cannot narrow a reservation's pattern
+      const smallerPattern: Module<{}, {}, `plugin:${number}`> = addsPlugin
+      // @ts-expect-error — a string reservation cannot become a symbol reservation
+      const wrongDomain: Module<{}, {}, symbol> = (c) => c.registerValue(broad, 1)
+      void [wrongPattern, smallerPattern, wrongDomain]
+    }
+    void check
+  })
+
+  it('requires finite guaranteed module outputs and retains possible keys separately', () => {
+    const token = Symbol('token')
+    const base = new Container()
+    type Strings = Record<string, Spec<number>>
+    type Symbols = Record<symbol, Spec<number>>
+    type Patterns = Record<`plugin:${string}`, Spec<number>>
+    type Finite = {ready: Spec<true>; [token]: Spec<1>}
+    // @ts-expect-error — an empty return provides no evidence of any string output
+    const strings: Module<{}, Strings> = c => c
+    // @ts-expect-error — symbols must be individually known
+    const symbols: Module<{}, Symbols> = c => c
+    // @ts-expect-error — matching a template pattern does not make a key known
+    const patterns: Module<{}, Patterns> = c => c
+    // @ts-expect-error — a finite entry cannot legitimize an index signature in the same graph
+    const mixed: Module<{}, Finite & Patterns> = c => c.registerValue('ready', true).registerValue(token, 1)
+    // @ts-expect-error — the index signature must also be rejected in a union branch
+    const union: Module<{}, Finite | Patterns> = c => c.registerValue('ready', true).registerValue(token, 1)
+    // @ts-expect-error — explicit use() arguments cannot assert arbitrary string outputs
+    base.use<{}, Strings>(c => c)
+    // @ts-expect-error — explicit use() arguments cannot assert arbitrary symbol outputs
+    base.use<{}, Symbols>(c => c)
+    // @ts-expect-error — explicit use() arguments cannot assert a pattern
+    base.use<{}, Patterns>(c => c)
+    // @ts-expect-error — structural module views cannot add a broad guaranteed output
+    base.use((c): ModuleContainer<Strings> => c)
+    // @ts-expect-error — a named callback cannot hide a broad output in one result branch
+    base.use((_c: ModuleContainer<{}>) => null! as ModuleContainer<Finite | Patterns>)
+
+    function build(key: `plugin:${string}`) {
+      const finite: Module<{}, Finite, typeof key> = c => c
+        .registerValue('ready', true).registerValue(token, 1).registerValue(key, 2)
+      const graph = base.use<{}, Finite, typeof key>(finite)
+      expectTypeOf(graph.get('ready')).toEqualTypeOf<true>()
+      expectTypeOf(graph.get(token)).toEqualTypeOf<1>()
+      // @ts-expect-error — the reserved pattern is not a guaranteed key
+      graph.get('plugin:x')
+      // @ts-expect-error — a dynamic reservation still blocks collisions
+      graph.registerValue('plugin:x', 0)
+    }
+    void [strings, symbols, patterns, mixed, union, build]
+  })
+
+  it('tracks primary and companion availability independently in every registration family', () => {
+    function register(primary: 'a' | 'b', lazy: 'lazyA' | 'lazyB') {
+      const byClass = new Container().registerClass(primary, L, [], 'singleton', 'deferred')
+      const byFactory = new Container().registerFactory(primary, () => new L(), 'singleton', 'deferred')
+      const byDeps = new Container().registerFactory(primary, () => new L(), [], 'singleton', 'deferred')
+      const byAsync = new Container().registerAsyncFactory(primary, async () => new L(), [], undefined, 'deferred')
+      expectTypeOf(byClass.get('deferred')).toEqualTypeOf<Lazy<L>>()
+      expectTypeOf(byFactory.get('deferred')).toEqualTypeOf<Lazy<L>>()
+      expectTypeOf(byDeps.get('deferred')).toEqualTypeOf<Lazy<L>>()
+      expectTypeOf(byAsync.get('deferred')).toEqualTypeOf<AsyncLazy<L>>()
+      // @ts-expect-error — a primary key is only possible
+      byClass.get('a')
+      // @ts-expect-error — the possible primary key is reserved
+      byFactory.registerClass('b', L, [])
+      // @ts-expect-error — a factory with deps also reserves its primary key
+      byDeps.registerFactory('b', () => new L(), [])
+      // @ts-expect-error — a primary key is only possible
+      byAsync.getAsync('b')
+
+      const classLazy = new Container().registerClass('exact', L, [], undefined, lazy)
+      const factoryLazy = new Container().registerFactory('exact', () => new L(), 'singleton', lazy)
+      const depsLazy = new Container().registerFactory('exact', () => new L(), [], 'singleton', lazy)
+      const asyncLazy = new Container().registerAsyncFactory('exact', async () => new L(), [], 'singleton', lazy)
+      expectTypeOf(classLazy.get('exact')).toEqualTypeOf<L>()
+      expectTypeOf(factoryLazy.get('exact')).toEqualTypeOf<L>()
+      expectTypeOf(depsLazy.get('exact')).toEqualTypeOf<L>()
+      expectTypeOf(asyncLazy.getAsync('exact')).toEqualTypeOf<Promise<L>>()
+      // @ts-expect-error — a companion key is only possible
+      classLazy.get('lazyA')
+      // @ts-expect-error — a possible companion cannot become a primary key
+      factoryLazy.registerValue('lazyB', 0)
+      // @ts-expect-error — a possible companion cannot be used as another companion
+      depsLazy.registerFactory('another', () => new L(), [], 'singleton', 'lazyB')
+      // @ts-expect-error — a companion key is only possible
+      asyncLazy.get('lazyA')
+      // @ts-expect-error — primary and companion must be disjoint in the same call
+      new Container().registerClass(primary, L, [], 'singleton', 'b')
+
+      const both = new Container().registerClass(primary, L, [], 'singleton', lazy)
+      // @ts-expect-error — both dynamic keys are reserved by the same call
+      both.registerValue('a', 0)
+      // @ts-expect-error — both dynamic keys are reserved by the same call
+      both.registerValue('lazyB', 0)
+
+      const scoped = new Container().declareScopeInputs<{input: number}>()
+        .registerAsyncFactory(primary, async (input: number) => input, ['input'], 'scoped', 'deferred')
+      // @ts-expect-error — the definite companion still requires its input
+      scoped.get('deferred')
+      const child = scoped.createScope({input: 42})
+      expectTypeOf(child.get('deferred')).toEqualTypeOf<AsyncLazy<number>>()
+      // @ts-expect-error — the child preserves the primary reservation
+      child.registerValue('a', 0)
+    }
+    void register
+  })
+})
+
 describe('v6 — lifetime vocabulary and factory-first overloads', () => {
   it('exposes Lifetime and Spec.lifetime', () => {
     expectTypeOf<Lifetime>().toEqualTypeOf<'singleton' | 'scoped' | 'transient'>()
@@ -141,18 +473,18 @@ describe('v6 — lifetime vocabulary and factory-first overloads', () => {
     expectTypeOf(depsCompanion.get('singletonLazy')).toEqualTypeOf<Lazy<1>>()
   })
 
-  it('preserves factory key inference for symbol, broad, and union keys', () => {
+  it('distinguishes unique symbols from broad and union factory keys', () => {
     const token = Symbol('factory')
     const symbolContainer = new Container().registerFactory(token, () => new L())
     expectTypeOf(symbolContainer.get(token)).toEqualTypeOf<L>()
 
     const broad = 'runtime' as string
     const broadContainer = new Container().registerFactory(broad, () => 1)
-    expectTypeOf(broadContainer.get(broad)).toEqualTypeOf<number>()
+    expectTypeOf<Container.SyncReadyKeys<typeof broadContainer>>().toEqualTypeOf<never>()
 
     const union = 'left' as 'left' | 'right'
     const unionContainer = new Container().registerFactory(union, () => true)
-    expectTypeOf(unionContainer.get(union)).toEqualTypeOf<boolean>()
+    expectTypeOf<Container.SyncReadyKeys<typeof unionContainer>>().toEqualTypeOf<never>()
   })
 
   it('keeps factory inference across a long fluent chain', () => {
@@ -214,7 +546,9 @@ describe('v6 — lifetime vocabulary and factory-first overloads', () => {
 
   it('exposes only supported contracts and root construction', () => {
     new Container()
+    // @ts-expect-error — module resolution selects the runtime
     new Container({fast: false})
+    // @ts-expect-error — module resolution selects the runtime
     new Container({fast: true})
     // @ts-expect-error — strict was replaced by fast
     new Container({strict: false})
@@ -282,6 +616,54 @@ describe('Phase 4 — unknown-key type safety', () => {
 })
 
 describe('Phase 4 — DepsOf validation', () => {
+  it('accepts dependencies matching each public constructor overload', () => {
+    class Service {
+      constructor()
+      constructor(value: number)
+      constructor(value: string)
+      constructor(readonly value?: number | string) {}
+    }
+
+    const graph = new Container().registerValue('count', 1)
+      .registerValue('name', 'service')
+      .registerValue('enabled', true)
+    const byName = graph.registerClass('byName', Service, ['name'])
+    const byCount = graph.registerClass('byCount', Service, ['count'])
+    const empty = graph.registerClass('empty', Service, [], 'scoped', 'emptyLazy')
+    expectTypeOf(byName.get('byName')).toEqualTypeOf<Service>()
+    expectTypeOf(byCount.get('byCount')).toEqualTypeOf<Service>()
+    expectTypeOf(empty.createScope().get('emptyLazy')).toEqualTypeOf<Lazy<Service>>()
+    // @ts-expect-error — neither constructor overload accepts a boolean
+    graph.registerClass('byFlag', Service, ['enabled'])
+
+    class NumericOnly {
+      constructor(readonly value: number) {}
+    }
+    function register(Ctor: typeof Service | typeof NumericOnly) {
+      graph.registerClass('numeric', Ctor, ['count'])
+      // @ts-expect-error — a dependency must work with every possible constructor
+      graph.registerClass('textual', Ctor, ['name'])
+    }
+    void register
+  })
+
+  it('infers the result from overloads that accept the selected dependencies', () => {
+    class Box<V extends number | string> {
+      constructor(readonly value: V) {}
+    }
+    const Ctor: {
+      new (value: number): Box<number>
+      new (value: string): Box<string>
+    } = Box
+    const graph = new Container().registerValue('count', 1)
+      .registerValue('text', 'service')
+      .registerClass('numeric', Ctor, ['count'])
+      .registerClass('textual', Ctor, ['text'])
+
+    expectTypeOf(graph.get('numeric')).toEqualTypeOf<Box<number>>()
+    expectTypeOf(graph.get('textual')).toEqualTypeOf<Box<string>>()
+  })
+
   it('preserves optional and variadic dependency tuples', () => {
     class Optional {
       constructor(readonly count?: number) {}
@@ -310,7 +692,7 @@ describe('Phase 4 — DepsOf validation', () => {
     c.registerClass('wrongUnion', Optional, ['count' as 'count' | 'text'])
   })
 
-  it('preserves broad dependency keys and rejects unconstrained parameters', () => {
+  it('rejects possible registrations as dependency keys and accepts unknown parameters', () => {
     class Numeric {
       constructor(readonly count: number) {}
     }
@@ -320,13 +702,19 @@ describe('Phase 4 — DepsOf validation', () => {
     const key = 'runtime' as string
     const token = Symbol('numeric')
     const c = new Container().registerValue(key, 1)
-      .registerClass(token, Numeric, [key])
 
-    expectTypeOf(c.get(token)).toEqualTypeOf<Numeric>()
-    // @ts-expect-error — unknown parameters do not declare a dependency shape
-    c.registerClass(Symbol('unknown'), Unconstrained, [key])
+    // @ts-expect-error — the broad key is not a guaranteed dependency
+    c.registerClass(token, Numeric, [key])
+    const known = new Container().registerValue('exact', 1).registerFactory('scoped', () => 1, 'scoped')
+    const valid = known.registerClass('unknown', Unconstrained, ['exact'])
+    expectTypeOf(valid.get('unknown')).toEqualTypeOf<Unconstrained>()
+    known.registerClass<'explicit', Unconstrained, readonly [unknown]>('explicit', Unconstrained, ['exact'])
+    // @ts-expect-error — unknown still requires a present dependency key
+    known.registerClass('missing', Unconstrained, [])
+    // @ts-expect-error — unknown does not allow scoped dependencies in singletons
+    known.registerClass('invalid', Unconstrained, ['scoped'])
     // @ts-expect-error — async factories use the same positional type check
-    c.registerAsyncFactory(Symbol('wrong'), (_value: string) => 1, [key])
+    new Container().registerValue('exact', 1).registerAsyncFactory(Symbol('wrong'), (_value: string) => 1, ['exact'])
   })
 
   it('correct order and dep types — compiles', () => {
@@ -467,9 +855,14 @@ describe('Phase 4 — Lazy companion via lazyKey', () => {
     expectTypeOf(c.get('fooLazy')).toEqualTypeOf<Lazy<L>>()
   })
 
-  it('registerFactory requires an explicit lifetime with a lazyKey', () => {
-    // @ts-expect-error — companion calls must spell the target lifetime
-    new Container().registerFactory('foo', () => new L(), undefined, 'fooLazy')
+  it('defaults the target lifetime to singleton with a lazyKey', () => {
+    const c = new Container().registerValue('seed', 42)
+      .registerFactory('foo', () => new L(), undefined, 'fooLazy')
+      .registerFactory('dep', r => r.get('seed'), ['seed'], undefined, 'depLazy')
+      .registerFactory('omitted', r => r.get('seed'), ['seed'], undefined)
+    expectTypeOf(c.get('fooLazy')).toEqualTypeOf<Lazy<L>>()
+    expectTypeOf(c.get('depLazy')).toEqualTypeOf<Lazy<42>>()
+    expectTypeOf(c.get('omitted')).toEqualTypeOf<42>()
   })
 
   it('registerFactory lazyKey cannot equal or collide with another key', () => {
@@ -628,10 +1021,81 @@ describe('v6 — requirements-based named modules', () => {
     expectTypeOf(result.get('mailer')).toEqualTypeOf<L>()
   })
 
+  it('keeps a captured module view from replacing entries on the concrete graph', () => {
+    let replace = () => {}
+    const replaceLater = (c: Container<ConfigRequirement>) => {
+      replace = () => { c.override('config', {env: 'mock'}) }
+      return c
+    }
+    const actual = new Container()
+      .registerFactory('config', () => ({env: 'test', port: 8080}))
+
+    // @ts-expect-error — a module cannot receive a mutable view of its requirements
+    actual.use(replaceLater)
+    // @ts-expect-error — explicit type arguments cannot grant full access either
+    actual.use<ConfigRequirement, {}>(replaceLater)
+    const forged = (c: ModuleContainer<ConfigRequirement> &
+      Pick<Container<ConfigRequirement>, 'override'>) => c
+    // @ts-expect-error — a named module cannot demand extra container methods
+    actual.use(forged)
+    const optionalOverride = (c: ModuleContainer<ConfigRequirement> &
+      Partial<Pick<Container<ConfigRequirement>, 'override'>>) => c.registerValue('extra', true)
+    expectTypeOf(actual.use(optionalOverride).get('extra')).toEqualTypeOf<true>()
+    expectTypeOf(actual.use<ConfigRequirement, {extra: Spec<boolean>}>(optionalOverride).get('extra'))
+      .toEqualTypeOf<boolean>()
+
+    const configured = actual.use((c: ModuleContainer<ConfigRequirement>) => {
+      expectTypeOf<Container.SyncReadyKeys<typeof c>>().toEqualTypeOf<'config'>()
+      expectTypeOf<Container.Resolve<typeof c>>().toEqualTypeOf<{config: {env: string}}>()
+      // @ts-expect-error — writing methods cannot be retained from the module
+      replace = () => { c.override('config', {env: 'mock'}) }
+      // @ts-expect-error — scope creation belongs to the concrete container
+      c.createScope()
+      // @ts-expect-error — the module does not own the container
+      c.dispose()
+      const nested = c.use((inner) => inner.registerValue('fixture', true))
+      // @ts-expect-error — nested use preserves the restricted view
+      nested.override('config', {env: 'mock'})
+      const added = nested.registerFactory('env', (resolver) => {
+        // @ts-expect-error — the factory resolver cannot restore write access
+        replace = () => { resolver.override('config', {env: 'mock'}) }
+        return resolver.get('config').env
+      })
+      // @ts-expect-error — fluent registration preserves the restricted view
+      const writable: Container<ConfigRequirement> = added
+      return added.declareScopeInputs<{request: string}>()
+    })
+
+    // @ts-expect-error — the result still requires port
+    configured.override('config', {env: 'mock'})
+    configured.override('config', {env: 'mock', port: 8081})
+    expectTypeOf(configured.createScope({request: 'test'}).get('request')).toEqualTypeOf<string>()
+    expectTypeOf(configured.get('config').port).toEqualTypeOf<number>()
+    void replace
+  })
+
+  it('keeps a captured module view from supplying broader scope inputs', () => {
+    type Inputs = ScopeInputMap<{request: {id: string}}>
+    let open = () => {}
+    const provideLater: Module<Inputs, {}> = (c) => {
+      // @ts-expect-error — scope provision requires the full input graph
+      open = () => { c.createScope({request: {id: 'test'}}) }
+      return c
+    }
+    const actual = new Container().declareScopeInputs<{request: {id: string; token: string}}>()
+      .use(provideLater)
+
+    // @ts-expect-error — the concrete input still requires token
+    actual.createScope({request: {id: 'test'}})
+    expectTypeOf(actual.createScope({request: {id: 'test', token: 'secret'}}).get('request').token)
+      .toEqualTypeOf<string>()
+    void open
+  })
+
   it('accepts aliased and inferred modules alongside extra actual registrations', () => {
     type MailerModule = Module<ConfigRequirement, MailerProvides>
     const aliasedModule: MailerModule = (c) => c.registerClass('mailer', L, [])
-    const inferredModule = (c: Container<ConfigRequirement>) =>
+    const inferredModule = (c: ModuleContainer<ConfigRequirement>) =>
       c.registerClass('mailer', L, [])
     const actual = new Container()
       .registerValue('extra', 1 as const)
@@ -655,7 +1119,7 @@ describe('v6 — requirements-based named modules', () => {
   it('accepts explicit requirement and provides type arguments', () => {
     type MailerModule = Module<ConfigRequirement, MailerProvides>
     const aliasedModule: MailerModule = (c) => c.registerClass('mailer', L, [])
-    const inferredModule = (c: Container<ConfigRequirement>) =>
+    const inferredModule = (c: ModuleContainer<ConfigRequirement>) =>
       c.registerClass('mailer', L, [])
     const actual = new Container()
       .registerValue('extra', 1 as const)
@@ -679,8 +1143,53 @@ describe('v6 — requirements-based named modules', () => {
     actual.use<ConfigRequirement, {other: Spec<string>}>(mailerModule)
   })
 
+  it('rejects modules with distinct visible call signatures', () => {
+    type First = {a: Spec<number>}
+    type Second = {b: Spec<number>}
+    type Both = First & Second
+    type Count = {output: Spec<number>}
+    type Text = {output: Spec<string>}
+    type Scoped = {output: Spec<number, 'scoped'>}
+    type Other = {other: Spec<number>}
+    const differentKeys = {} as {
+      (c: ModuleContainer<First>): ModuleContainer<First & Other>
+      (c: ModuleContainer<Second>): ModuleContainer<Second & Count>
+    }
+    const differentTypes = {} as {
+      (c: ModuleContainer<Both>): ModuleContainer<Both & Count>
+      (c: ModuleContainer<Both>): ModuleContainer<Both & Text>
+    }
+    const differentLifetime = {} as {
+      (c: ModuleContainer<First>): ModuleContainer<First & Scoped>
+      (c: ModuleContainer<Both>): ModuleContainer<Both & Count>
+      (c: ModuleContainer<Both>): ModuleContainer<Both & Count>
+    }
+    const equivalent = {} as {
+      (c: ModuleContainer<First>): ModuleContainer<First & Count>
+      (c: ModuleContainer<First>): ModuleContainer<First & Count>
+    }
+    const app = new Container().registerValue('a', 1).registerValue('b', 2)
+
+    // @ts-expect-error — overloads return different keys and have overlapping matches at use()
+    app.use(differentKeys)
+    // @ts-expect-error — a single explicit callback type retains its overloads
+    app.use<typeof differentKeys>(differentKeys)
+    // @ts-expect-error — identical requirements can expose different value types
+    app.use(differentTypes)
+    // @ts-expect-error — duplicate trailing signatures cannot conceal another lifetime
+    app.use(differentLifetime)
+    // @ts-expect-error — explicit graph arguments still require a matching complete signature
+    app.use<Both, Scoped>(differentLifetime)
+
+    expectTypeOf(app.use(equivalent).get('output')).toEqualTypeOf<number>()
+    const generic = <Enabled extends boolean>(c: ModuleContainer<First>, enabled?: Enabled) =>
+      c.registerValue('enabled', enabled === true)
+    expectTypeOf(app.use<typeof generic>(generic).get('enabled')).toEqualTypeOf<boolean>()
+    expectTypeOf(app.use<First, {enabled: Spec<boolean>}>(generic).get('enabled')).toEqualTypeOf<boolean>()
+  })
+
   it('provides the keys every branch of an inferred module registers', () => {
-    const branchingModule = (c: Container<ConfigRequirement>) =>
+    const branchingModule = (c: ModuleContainer<ConfigRequirement>) =>
       c.get('config').env === 'test'
         ? c.registerClass('mailer', L, []).registerValue('fixture', true)
         : c.registerClass('mailer', L, []).registerValue('fixture', false)
@@ -694,7 +1203,7 @@ describe('v6 — requirements-based named modules', () => {
   })
 
   it('rejects output keys only some branches register', () => {
-    const branchingModule = (c: Container<ConfigRequirement>) =>
+    const branchingModule = (c: ModuleContainer<ConfigRequirement>) =>
       c.get('config').env === 'test'
         ? c.registerClass('mailer', L, []).registerValue('fixture', true)
         : c.registerClass('mailer', L, [])
@@ -709,15 +1218,15 @@ describe('v6 — requirements-based named modules', () => {
   })
 
   it('keeps branch outputs from being overwritten by later modules or registrations', () => {
-    const first = (c: Container<ConfigRequirement>) =>
+    const first = (c: ModuleContainer<ConfigRequirement>) =>
       c.get('config').env === 'test'
         ? c.registerValue('fixture', true)
         : c
-    const always = (c: Container<ConfigRequirement>) =>
+    const always = (c: ModuleContainer<ConfigRequirement>) =>
       c.get('config').env === 'test'
         ? c.registerValue('fixture', true)
         : c.registerValue('fixture', false)
-    const second = (c: Container<ConfigRequirement>) =>
+    const second = (c: ModuleContainer<ConfigRequirement>) =>
       c.registerValue('fixture', false)
     const actual = new Container()
       .registerValue('config', {env: 'test'})
@@ -735,7 +1244,7 @@ describe('v6 — requirements-based named modules', () => {
   })
 
   it('rejects a collision from any branch of an inferred module', () => {
-    const branchingModule = (c: Container<ConfigRequirement>) =>
+    const branchingModule = (c: ModuleContainer<ConfigRequirement>) =>
       c.get('config').env === 'test'
         ? c.registerClass('mailer', L, []).registerValue('fixture', true)
         : c.registerClass('mailer', L, [])
@@ -749,11 +1258,11 @@ describe('v6 — requirements-based named modules', () => {
 
   it('checks the requirements of every module in a union', () => {
     type OtherRequirement = {other: Spec<string, 'singleton'>}
-    const configModule = (c: Container<ConfigRequirement>) =>
+    const configModule = (c: ModuleContainer<ConfigRequirement>) =>
       c.registerClass('mailer', L, [])
-    const otherModule = (c: Container<OtherRequirement>) =>
+    const otherModule = (c: ModuleContainer<OtherRequirement>) =>
       c.registerClass('mailer', L, [])
-    const fixtureModule = (c: Container<OtherRequirement>) =>
+    const fixtureModule = (c: ModuleContainer<OtherRequirement>) =>
       c.registerClass('mailer', L, []).registerValue('fixture', true)
     const selected = Math.random() > 0.5 ? configModule : otherModule
     const config = new Container().registerValue('config', {env: 'test'})
@@ -771,16 +1280,14 @@ describe('v6 — requirements-based named modules', () => {
   })
 
   it('rejects modules whose result drops or retypes their requirements', () => {
-    const droppingModule = (_c: Container<ConfigRequirement>) =>
-      new Container().registerClass('mailer', L, [])
-    const retyped = new Container()
-      .registerValue('config', 1)
-      .registerClass('mailer', L, [])
-    const retypingModule = (_c: Container<ConfigRequirement>) => retyped
-    const branchDroppingModule = (c: Container<ConfigRequirement>) =>
+    const dropped = null! as ModuleContainer<MailerProvides>
+    const droppingModule = (_c: ModuleContainer<ConfigRequirement>) => dropped
+    const retyped = null! as ModuleContainer<{config: Spec<1>} & MailerProvides>
+    const retypingModule = (_c: ModuleContainer<ConfigRequirement>) => retyped
+    const branchDroppingModule = (c: ModuleContainer<ConfigRequirement>) =>
       c.get('config').env === 'test'
         ? c.registerClass('mailer', L, [])
-        : new Container().registerClass('mailer', L, [])
+        : dropped
     const actual = new Container()
       .registerValue('config', {env: 'test'})
       .registerValue('extra', 42)
@@ -837,9 +1344,58 @@ describe('v6 — requirements-based named modules', () => {
 
     // @ts-expect-error — async actual never satisfies a sync requirement
     asyncActual.use(syncModule)
+    // @ts-expect-error — explicit type arguments must also check async mode
+    asyncActual.use<SyncRequirement, Output>(syncModule)
     // @ts-expect-error — sync actual does not satisfy an async requirement
     syncActual.use(asyncModule)
     expectTypeOf(asyncActual.use(asyncModule).get('output')).toEqualTypeOf<string>()
+  })
+
+  it('checks known inputs on mixed graphs even when the module output is erased', () => {
+    const mixed = new Container().use((c) => Math.random() > 0.5
+      ? c.registerFactory('x', () => 1)
+      : c.registerAsyncFactory('x', async () => 2, []))
+    const syncModule = (c: ModuleContainer<{x: Spec<number>}>) =>
+      c.registerFactory('y', (r) => r.get('x') + 1)
+    const erasedSyncModule = (c: ModuleContainer<{x: Spec<number>}>): any =>
+      syncModule(c)
+    const forgetAsync = (_c: typeof mixed) => new Container().registerFactory('x', () => 1)
+
+    // @ts-expect-error — the inferred module requires a guaranteed synchronous x
+    mixed.use(syncModule)
+    // @ts-expect-error — explicit requirements cannot erase the mixed entry
+    mixed.use<{x: Spec<number>}, {y: Spec<number>}>(syncModule)
+    // @ts-expect-error — the erased output does not erase the input requirement
+    mixed.use(erasedSyncModule)
+    // @ts-expect-error — the result must preserve the existing mixed entry
+    mixed.use(forgetAsync)
+    // @ts-expect-error — the single type argument is the callback type
+    mixed.use<{y: Spec<number>}>((c) => c.registerFactory('y', () => 1))
+
+    const extended = mixed.use((c) => c.registerFactory('y', (r) => r.getAsync('x')))
+    expectTypeOf(extended.get('y')).toEqualTypeOf<Promise<number>>()
+    expectTypeOf(extended.getAsync('x')).toEqualTypeOf<Promise<number>>()
+    // @ts-expect-error — a mixed entry is not guaranteed synchronous
+    extended.get('x')
+
+    const erased = mixed.use((c): any => c.registerValue('y', 1))
+    expectTypeOf(erased.getAsync('x')).toEqualTypeOf<Promise<number>>()
+    // @ts-expect-error — an erased return type supplies no known output keys
+    erased.get('y')
+  })
+
+  it('matches state and value against the same requirement variant', () => {
+    const mixed = new Container().use((c) => Math.random() > 0.5
+      ? c.registerFactory('x', () => 'sync')
+      : c.registerAsyncFactory('x', async () => 2, []))
+    const swapped = (c: ModuleContainer<{x: Spec<number> | AsyncSpec<string>}>) =>
+      c.registerFactory('y', (r) => r.getAsync('x'))
+    const matching = (c: ModuleContainer<{x: Spec<string> | AsyncSpec<number>}>) =>
+      c.registerFactory('y', (r) => r.getAsync('x'))
+
+    // @ts-expect-error — the matching mode and value type occur in different variants
+    mixed.use(swapped)
+    expectTypeOf(mixed.use(matching).get('y')).toEqualTypeOf<Promise<string | number>>()
   })
 
   it('refines module outputs from already-provided scope inputs', () => {
@@ -929,7 +1485,7 @@ describe('v6 — requirements-based named modules', () => {
         'singleton',
         TARGET_LAZY
       )
-    const unionModule: Module<Requirements, SpecMap<Record<typeof unionKey, L>>> =
+    const unionModule: Module<Requirements, {}, typeof unionKey> =
       (c) => c.registerClass(unionKey, L, [])
     const actual = new Container()
       .registerValue(DEP, new L())
@@ -938,12 +1494,136 @@ describe('v6 — requirements-based named modules', () => {
       .use(unionModule)
 
     expectTypeOf(actual.get(TARGET_LAZY)).toEqualTypeOf<AsyncLazy<AsyncService>>()
-    expectTypeOf(actual.get(unionKey)).toEqualTypeOf<L>()
+    // @ts-expect-error — the selected module key is only possible
+    actual.get(unionKey)
+    // @ts-expect-error — a possible module key still collides
+    actual.registerValue('right', 0)
     expectTypeOf(actual.get('extra')).toEqualTypeOf<true>()
   })
 })
 
 describe('Phase 4 — override types', () => {
+  it('requires compatibility with every registration variant of the same key', () => {
+    const app = new Container().use(c => Math.random() > 0.5
+      ? c.registerFactory('x', () => 1).registerFactory('y', r => r.get('x').toFixed())
+      : c.registerFactory('x', () => 'hello').registerFactory('y', r => r.get('x').toUpperCase()))
+
+    expectTypeOf(app.get('x')).toEqualTypeOf<number | string>()
+    // @ts-expect-error — the actual registration may require string
+    app.override('x', 42)
+    // @ts-expect-error — the actual registration may require number
+    app.override('x', 'test')
+    app.override('y', 'both branches produce strings')
+
+    const overlap = new Container().use(c => Math.random() > 0.5
+      ? c.registerFactory('x', (): string | number => 'hello')
+      : c.registerAsyncFactory('x', async () => 1, []))
+    overlap.override('x', 42)
+    // @ts-expect-error — the declarative async branch requires number
+    overlap.override('x', 'test')
+
+    const objects = new Container().use(c => Math.random() > 0.5
+      ? c.registerFactory('x', () => ({a: 1}))
+      : c.registerFactory('x', () => ({b: 2})))
+    objects.override('x', {a: 1, b: 2})
+    // @ts-expect-error — missing a property required by one branch
+    objects.override('x', {a: 1})
+  })
+
+  it('requires a value compatible with every possible key', () => {
+    const app = new Container()
+      .registerFactory('port', (): number => 80)
+      .registerFactory('host', (): string => 'localhost')
+
+    function replace(key: 'port' | 'host', value: number | string) {
+      // @ts-expect-error — the key could be 'port', which requires a number
+      app.override(key, 'test')
+      // @ts-expect-error — the key could be 'host', which requires a string
+      app.override(key, 8080)
+      // @ts-expect-error — the arguments are independently typed
+      app.override(key, value)
+      // @ts-expect-error — an explicit key union still requires compatibility with both services
+      app.override<'port' | 'host'>(key, 'test')
+      if (key === 'port') expectTypeOf(app.override(key, 8080)).toEqualTypeOf<typeof app>()
+    }
+
+    expectTypeOf(app.override('host', 'test')).toEqualTypeOf<typeof app>()
+    // @ts-expect-error — 'port' requires a number
+    app.override('port', 'test')
+  })
+
+  it('accepts a value shared by all selected keys and preserves unions within a service', () => {
+    const app = new Container()
+      .registerFactory('port', (): number => 80)
+      .registerFactory('timeout', (): number => 30)
+      .registerFactory('choice', (): string | number => 'auto')
+
+    function replace(key: 'port' | 'timeout', value: string | number) {
+      app.override(key, 8080)
+      app.override('choice', 'auto')
+      app.override('choice', 8080)
+      app.override('choice', value)
+    }
+
+    function replaceNumber(key: 'port' | 'choice') {
+      app.override(key, 8080)
+      // @ts-expect-error — 'port' still requires a number
+      app.override(key, 'auto')
+    }
+  })
+
+  it('checks constrained keys even when another service has type any', () => {
+    const app = new Container()
+      .registerFactory('port', (): number => 80)
+      .registerFactory('anything', (): any => undefined)
+
+    function replace(key: 'port' | 'anything') {
+      app.override(key, 8080)
+      app.override('anything', 'test')
+      // @ts-expect-error — 'anything' does not remove the 'port' constraint
+      app.override(key, 'test')
+    }
+  })
+
+  it('forwards a generic key with an explicit key set when the services share a type', () => {
+    const app = new Container()
+      .registerFactory('port', (): number => 80)
+      .registerFactory('timeout', (): number => 30)
+    type NumericKey = 'port' | 'timeout'
+
+    function replace<K extends NumericKey>(key: K, value: number) {
+      // @ts-expect-error — TypeScript cannot reduce the value type for an unresolved K
+      app.override(key, value)
+      return app.override<NumericKey>(key, value)
+    }
+
+    expectTypeOf(replace('port', 8080)).toEqualTypeOf<typeof app>()
+  })
+
+  it('lets a typed wrapper narrow a correlated pair before forwarding it', () => {
+    const app = new Container()
+      .registerFactory('port', (): number => 80)
+      .registerFactory('host', (): string => 'localhost')
+    type Services = Container.Resolve<typeof app>
+
+    function replace<K extends keyof Services>(key: K, value: Services[K]) {
+      // @ts-expect-error — K can be a union and the arguments can mismatch
+      return app.override(key, value)
+    }
+
+    function replacePair(...pair: ['port', number] | ['host', string]) {
+      // @ts-expect-error — spreading a union of tuples into fixed parameters requires narrowing
+      app.override(...pair)
+      if (pair[0] === 'port') return app.override(...pair)
+      return app.override(...pair)
+    }
+
+    expectTypeOf(replacePair('port', 8080)).toEqualTypeOf<typeof app>()
+    replacePair('host', 'test')
+    // @ts-expect-error — the pair must match one of the alternatives
+    replacePair('port', 'test')
+  })
+
   it('positive: known key, exact type compiles', () => {
     const c = new Container().registerClass('logger', L, [])
     c.override('logger', new L())
@@ -1221,27 +1901,32 @@ describe('Phase 4 — async-factory inference', () => {
   })
 })
 
-describe('Phase 4 — has type-guard', () => {
-  it('has() narrows the key type inside the truthy branch', () => {
-    const c = new Container().registerClass('logger', L, [])
-    const k = 'logger' as string
+describe('has() checks runtime registration', () => {
+  it('keeps late registrations outside the original graph', () => {
+    const root = new Container().registerValue('n', 1 as number)
+    const child = root.createScope()
+    root.registerValue('late', 'new')
+    const key: string = 'late'
 
-    if (c.has(k)) {
-      // Inside the branch k is narrowed to keyof T, so get() type-checks
-      expectTypeOf(c.get(k)).toEqualTypeOf<L>()
+    expectTypeOf(child.has('late')).toEqualTypeOf<boolean>()
+    expectTypeOf(child.get('n')).toEqualTypeOf<number>()
+    if (child.has(key)) {
+      // @ts-expect-error runtime registration cannot widen the type-state
+      child.get(key)
+      // @ts-expect-error the child type does not know the late key
+      child.get('late')
+      if (key === 'n') expectTypeOf(child.get(key)).toEqualTypeOf<number>()
     }
-  })
 
-  it('has() accepts arbitrary string | symbol without TS error', () => {
-    const c = new Container().registerClass('logger', L, [])
-    // Dynamic key — no compile error, runtime returns false
-    const ok: boolean = c.has('anyDynamicKey')
-    void ok
-  })
-
-  it('has() returns boolean (a type-guard, not assignment)', () => {
-    const c = new Container().registerClass('logger', L, [])
-    expectTypeOf(c.has('logger')).toEqualTypeOf<boolean>()
+    const token = Symbol('logger')
+    const withSymbol = new Container().registerClass(token, L, [])
+    const dynamic = Symbol() as symbol
+    if (withSymbol.has(dynamic)) {
+      // @ts-expect-error a broad symbol cannot be resolved
+      withSymbol.get(dynamic)
+      const isToken = (key: symbol): key is typeof token => key === token
+      if (isToken(dynamic)) expectTypeOf(withSymbol.get(dynamic)).toEqualTypeOf<L>()
+    }
   })
 })
 
@@ -1316,6 +2001,11 @@ describe('scope inputs — declarations and provision', () => {
         [INPUT]: AuthContext
         optionalValue: AuthContext | undefined
       }>()
+
+    function preserveReadonly(inputs: ScopeInputMap<{readonly request: RequestContext}>) {
+      // @ts-expect-error — the mapped entry preserves the readonly property
+      inputs.request = inputs.request
+    }
   })
 
   it('accepts unions with the same key set and different values', () => {
@@ -1324,19 +2014,42 @@ describe('scope inputs — declarations and provision', () => {
       | {context: AuthContext}
 
     expectTypeOf<ScopeInputMap<Context>>().not.toEqualTypeOf<never>()
+    const root = new Container().declareScopeInputs<Context>()
+    expectTypeOf(root.createScope({context: request}).get('context'))
+      .toEqualTypeOf<RequestContext | AuthContext>()
+    root.createScope({context: auth})
+  })
+
+  it('tracks __proto__ as a scope input in readiness and extracted graph types', () => {
+    const root = new Container().declareScopeInputs<{['__proto__']: RequestContext}>()
+      .registerFactory('id', r => r.get('__proto__').requestId, ['__proto__'], 'scoped')
+    expectTypeOf<Container.Resolve<typeof root>['__proto__']>().toEqualTypeOf<RequestContext>()
+    expectTypeOf<keyof Container.Providers<typeof root>>().toEqualTypeOf<'id'>()
+    expectTypeOf<Container.ReadyKeys<typeof root>>().toBeNever()
+    const scope = root.createScope({['__proto__']: request}).createScope()
+    expectTypeOf(scope.get('__proto__')).toEqualTypeOf<RequestContext>()
+    expectTypeOf(scope.get('id')).toEqualTypeOf<string>()
+    // @ts-expect-error — the inherited input is already provided
+    scope.createScope({['__proto__']: request})
+    // @ts-expect-error — the input reserves its registration key
+    root.registerValue('__proto__', request)
   })
 
   it('rejects invalid declaration maps', () => {
     // @ts-expect-error — numeric keys are not scope-input keys
     new Container().declareScopeInputs<{0: RequestContext}>()
-    // @ts-expect-error — __proto__ is excluded from declarations
-    new Container().declareScopeInputs<{'__proto__': RequestContext}>()
     // @ts-expect-error — optional declaration keys are not allowed
     new Container().declareScopeInputs<{request?: RequestContext}>()
     // @ts-expect-error — broad string index signatures are not finite
     new Container().declareScopeInputs<Record<string, RequestContext>>()
     // @ts-expect-error — broad symbol index signatures are not finite
     new Container().declareScopeInputs<Record<symbol, RequestContext>>()
+    // @ts-expect-error — a template-pattern index signature is not finite
+    new Container().declareScopeInputs<{[key: `req-${string}`]: number}>()
+    // @ts-expect-error — adding a finite key cannot make a pattern finite
+    new Container().declareScopeInputs<{[key: `id-${number}`]: number; [INPUT]: AuthContext}>()
+    new Container().declareScopeInputs<Record<`req-${'a' | 'b'}`, number>>()
+      .createScope({'req-a': 1}).get('req-a')
     // @ts-expect-error — union variants must have the same key set
     new Container().declareScopeInputs<
       {request: RequestContext} | {auth: AuthContext}
@@ -1422,12 +2135,70 @@ describe('scope inputs — declarations and provision', () => {
     unionScope.get('auth')
   })
 
+  it('keeps disjoint partial input alternatives unreadable until the caller narrows the record', () => {
+    const token = Symbol('token')
+    const root = new Container().registerValue('shared', 1)
+      .declareScopeInputs<{tenant: string; [token]: number}>()
+
+    function open(inputs: {tenant: string} | {[token]: number}) {
+      const scope = root.createScope(inputs)
+      expectTypeOf<Container.ReadyKeys<typeof scope>>().toEqualTypeOf<'shared'>()
+      // @ts-expect-error — the symbol may be the only supplied key
+      scope.get('tenant')
+      // @ts-expect-error — tenant may be the only supplied key
+      scope.get(token)
+      if ('tenant' in inputs) {
+        expectTypeOf(root.createScope(inputs).get('tenant')).toEqualTypeOf<string>()
+      } else {
+        expectTypeOf(root.createScope(inputs).get(token)).toEqualTypeOf<number>()
+      }
+    }
+    void open
+  })
+
   it('treats a required undefined value as provided', () => {
     const root = new Container()
       .declareScopeInputs<{auth: AuthContext | undefined}>()
     const scope = root.createScope({auth: undefined})
 
     expectTypeOf(scope.get('auth')).toEqualTypeOf<AuthContext | undefined>()
+    // @ts-expect-error — Partial must not admit explicit undefined for required values
+    new Container().declareScopeInputs<{auth: AuthContext}>().createScope({auth: undefined})
+  })
+
+  it('requires provision to be safe for every graph branch', () => {
+    const branched = new Container().use(c => Math.random() > 0.5
+      ? c.declareScopeInputs<{input: number; [INPUT]: AuthContext}>()
+        .registerFactory('read', r => r.get('input').toFixed(), ['input'], 'scoped')
+      : c.declareScopeInputs<{input: string; [INPUT]: AuthContext}>()
+        .registerFactory('read', r => r.get('input').toUpperCase(), ['input'], 'scoped'))
+    // @ts-expect-error — each branch can require a different value type
+    branched.createScope({input: 1})
+    // @ts-expect-error — providing an unrelated input does not open read
+    branched.createScope({[INPUT]: auth}).get('read')
+    expectTypeOf(branched.createScope({[INPUT]: auth}).get(INPUT)).toEqualTypeOf<AuthContext>()
+
+    const mixed = new Container().use(c => Math.random() > 0.5
+      ? c.declareScopeInputs<{input: RequestContext}>()
+      : c.registerFactory('input', () => request, 'scoped'))
+    // @ts-expect-error — input may be a registration
+    mixed.createScope({input: request})
+    // @ts-expect-error — input may be a scope input
+    mixed.override('input', request)
+  })
+
+  it('keeps requirements on the branches that still need them', () => {
+    const root = new Container().declareScopeInputs<{text: string; count: number}>()
+      .use(c => Math.random() > 0.5
+        ? c.registerFactory('read', r => r.get('text'), ['text'], 'scoped')
+        : c.registerAsyncFactory('read', async (count: number) => count, ['count'], 'scoped'))
+    const partial = root.createScope({text: 'test'})
+    // @ts-expect-error — the async branch still needs count
+    partial.getAsync('read')
+    const complete = partial.createScope({count: 1})
+    expectTypeOf(complete.getAsync('read')).toEqualTypeOf<Promise<string | number>>()
+    // @ts-expect-error — the possible async registration still requires getAsync()
+    complete.get('read')
   })
 
   it('rejects extra keys in variables and union branches', () => {
@@ -1703,25 +2474,25 @@ describe('scope inputs — helpers and compatibility', () => {
     void legacyResolve
   })
 
-  it('keeps has-to-resolve narrowing for ready graphs but not partial scopes', () => {
+  it('checks explicitly selected keys against readiness and async mode', () => {
     const key = 'value' as string | symbol
     const ordinary = new Container().registerValue('value', 1)
 
-    if (ordinary.has(key)) {
+    if (key === 'value' && ordinary.has(key)) {
       ordinary.get(key)
     }
 
     const mixed = ordinary
       .registerAsyncFactory('name', async () => 'InferDI', [])
 
-    if (mixed.has(key)) {
+    if ((key === 'value' || key === 'name') && mixed.has(key)) {
       void mixed.getAsync(key)
     }
 
     const partial = new Container()
       .declareScopeInputs<{request: RequestContext}>()
 
-    if (partial.has(key)) {
+    if (key === 'request' && partial.has(key)) {
       // @ts-expect-error — a registration probe does not prove readiness
       partial.get(key)
     }

@@ -8,7 +8,8 @@ import type { AddressInfo } from 'node:net'
 import { PassThrough } from 'node:stream'
 import Koa, { type Context } from 'koa'
 import {describe, expect, it, vi} from 'vitest'
-import {Container} from '@inferdi/inferdi'
+import {Container as ProductionContainer} from '@inferdi/inferdi/production'
+import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
 import {
   inferdiKoa,
   skipInferdiDispose,
@@ -147,6 +148,314 @@ class TestRoot {
 }
 
 describe('@inferdi/koa', () => {
+  it.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('rejects a string in the app-declared di slot before creating a scope ($runtime)', async ({Container}) => {
+    const root = new Container().registerValue('service', 'ready')
+    const createScope = vi.spyOn(root, 'createScope')
+    let downstream = false
+    const app = new Koa<{di: string}>()
+      .use(async (ctx, next) => {
+        ctx.state.di = 'upstream'
+        try {
+          await next()
+        } catch (error) {
+          expect(error).toBeInstanceOf(Error)
+          ctx.status = 500
+          ctx.body = {message: String(error), upstream: ctx.state.di}
+        }
+      })
+      .use(inferdiKoa({container: root}))
+      .use((ctx) => {
+        downstream = true
+        ctx.body = ctx.state.di.toUpperCase()
+      })
+
+    const response = await requestJson(app, '/')
+    expect(response).toEqual({
+      status: 500,
+      body: {
+        message: expect.stringMatching(/request scope key "di".*Choose a different key/),
+        upstream: 'upstream'
+      }
+    })
+    expect(downstream).toBe(false)
+    expect(createScope).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('guards a custom slot (collision during creation: %s)', async (late) => {
+    type State = {requestScope?: string | TestScope}
+    const root = new TestRoot()
+    const disposalError = new Error('cleanup failed')
+    root.nextScope = new TestScope({disposeError: disposalError})
+    const disposeScope = vi.fn((scope: TestScope) => scope.dispose())
+    const setupScope = vi.fn()
+    const cleanupReports: unknown[] = []
+    const onDisposeError = vi.fn((error: unknown, ctx: {state: State}) => {
+      cleanupReports.push([error, ctx.state.requestScope])
+    })
+    const app = new Koa<State>()
+      .use(async (ctx, next) => {
+        if (!late) ctx.state.requestScope = 'upstream'
+        try {
+          await next()
+        } catch (error) {
+          ctx.status = 500
+          ctx.body = {message: String(error), upstream: ctx.state.requestScope}
+        }
+      })
+      .use(inferdiKoa<TestRoot, State, {}, 'requestScope'>({
+        container: root,
+        key: 'requestScope',
+        async createScope(parent, ctx) {
+          const scope = parent.createScope()
+          await Promise.resolve()
+          ctx.state = {requestScope: 'upstream'}
+          return scope
+        },
+        setupScope,
+        disposeScope,
+        onDisposeError,
+        autoDispose: false
+      }))
+      .use(() => { throw new Error('downstream should not run') })
+
+    expect(await requestJson(app, '/')).toEqual({
+      status: 500,
+      body: {
+        message: expect.stringMatching(/request scope key "requestScope".*Choose a different key/),
+        upstream: 'upstream'
+      }
+    })
+    expect(setupScope).not.toHaveBeenCalled()
+    expect(root.createScopeCalls).toBe(late ? 1 : 0)
+    expect(disposeScope).toHaveBeenCalledTimes(late ? 1 : 0)
+    expect(cleanupReports).toEqual(late ? [[disposalError, 'upstream']] : [])
+    if (late) expect(root.scopes[0]?.disposeCalls).toBe(1)
+  })
+
+  it.each([false, true])('preserves upstream di with a separate key (existing scope: %s)', async (occupied) => {
+    const previous = new TestScope()
+    const root = new TestRoot()
+    const app = new Koa<{di: string; requestScope?: TestScope}>()
+      .use(async (ctx, next) => {
+        ctx.state.di = 'upstream'
+        if (occupied) ctx.state.requestScope = previous
+        await next()
+      })
+      .use(inferdiKoa({
+        container: root,
+        key: 'requestScope',
+        setupScope(scope, ctx) {
+          expect(scope).not.toBe(previous)
+          expect(ctx.state.requestScope).toBe(scope)
+        }
+      }))
+      .use((ctx) => {
+        ctx.body = {
+          upstream: ctx.state.di.toUpperCase(),
+          service: ctx.state.requestScope.get('users').profile('1')
+        }
+      })
+
+    expect(await requestJson(app, '/')).toEqual({
+      status: 200,
+      body: {upstream: 'UPSTREAM', service: {id: '1', requestId: ''}}
+    })
+    expect(root.scopes[0]?.disposeCalls).toBe(1)
+    expect(previous.disposeCalls).toBe(0)
+  })
+
+  describe.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('nested middleware ($runtime)', ({Container}) => {
+    it.each(['di', 'inner'] as const)('coordinates cleanup for inner key %s', async (key) => {
+      const root = new Container()
+      const release = deferred()
+      const innerDone = deferred()
+      const outerDone = deferred()
+      const events: Array<[string, boolean]> = []
+      const outer = root.createScope()
+      const inner = root.createScope()
+      let seen: Context
+      const app = new Koa()
+        .use(inferdiKoa({
+          container: root, createScope: () => outer,
+          async disposeScope(scope, ctx) {
+            events.push(['outer start', ctx.state.di === scope])
+            await release.promise
+            events.push(['outer end', ctx.state.di === scope])
+            await scope.dispose()
+            outerDone.resolve()
+          }
+        }))
+        .use(inferdiKoa({
+          container: root, key, createScope: () => inner,
+          async disposeScope(scope, ctx) {
+            events.push(['inner', ctx.state[key] === scope])
+            await scope.dispose()
+            innerDone.resolve()
+          }
+        }))
+        .use((ctx) => {
+          seen = ctx
+          ctx.body = ctx.state[key] === inner ? 'inner' : 'wrong'
+        })
+
+      expect(await requestText(app, '/')).toEqual({status: 200, body: 'inner'})
+      await tick()
+      expect(events).toEqual(key === 'di'
+        ? [['outer start', true]]
+        : [['outer start', true], ['inner', true]])
+      release.resolve()
+      await Promise.all([innerDone.promise, outerDone.promise])
+      await tick()
+      expect(events.at(-1)).toEqual(key === 'di' ? ['inner', true] : ['outer end', true])
+      expect(events).toHaveLength(3)
+      expect(seen!.state.di).toBe(key === 'di' ? inner : outer)
+      expect(seen!.state[key]).toBe(inner)
+    })
+
+    it('waits for setup before borrowing its slot on response finish', async () => {
+      const root = new Container()
+      const release = deferred()
+      const complete = deferred()
+      const events: boolean[] = []
+      const app = new Koa()
+        .use(inferdiKoa({
+          container: root,
+          disposeScope(scope, ctx) {
+            events.push(ctx.state.di === scope)
+            scope[Symbol.dispose]()
+          }
+        }))
+        .use(inferdiKoa({
+          container: root,
+          async setupScope(scope, ctx) {
+            ctx.respond = false
+            ctx.status = 200
+            ctx.res.end('done')
+            await release.promise
+            events.push(ctx.state.di === scope)
+          },
+          disposeScope(scope, ctx) {
+            events.push(ctx.state.di === scope)
+            scope[Symbol.dispose]()
+            complete.resolve()
+          }
+        }))
+
+      expect(await requestText(app, '/')).toEqual({status: 200, body: 'done'})
+      expect(events).toEqual([])
+      release.resolve()
+      await complete.promise
+      expect(events).toEqual([true, true, true])
+    })
+
+    it('waits to expose a scope returned during an enclosing cleanup', async () => {
+      const root = new Container()
+      const create = deferred()
+      const release = deferred()
+      const cleanupStarted = deferred()
+      const complete = deferred()
+      const events: Array<[string, boolean]> = []
+      const app = new Koa()
+        .use(inferdiKoa({
+          container: root,
+          async disposeScope(scope, ctx) {
+            cleanupStarted.resolve()
+            await release.promise
+            events.push(['outer', ctx.state.di === scope])
+            await scope.dispose()
+          }
+        }))
+        .use(inferdiKoa({
+          container: root,
+          async createScope(container, ctx) {
+            ctx.respond = false
+            ctx.status = 200
+            ctx.res.end('done')
+            await create.promise
+            return container.createScope()
+          },
+          setupScope(scope, ctx) { events.push(['setup', ctx.state.di === scope]) },
+          async disposeScope(scope, ctx) {
+            events.push(['inner', ctx.state.di === scope])
+            await scope.dispose()
+            complete.resolve()
+          }
+        }))
+
+      expect(await requestText(app, '/')).toEqual({status: 200, body: 'done'})
+      await cleanupStarted.promise
+      create.resolve()
+      await tick()
+      expect(events).toEqual([])
+      release.resolve()
+      await complete.promise
+      expect(events).toEqual([['outer', true], ['setup', true], ['inner', true]])
+    })
+
+    it('restores the enclosing scope and its skip after async setup cleanup', async () => {
+      const root = new Container()
+      const setupError = new Error('inner setup failed')
+      const outer = root.createScope()
+      const inner = root.createScope()
+      const seen: unknown[] = []
+      const app = new Koa()
+        .use(inferdiKoa({
+          container: root, createScope: () => outer,
+          setupScope(_scope, ctx) { skipInferdiDispose(ctx) }
+        }))
+        .use(async (ctx, next) => {
+          try {
+            await next()
+          } catch (error) {
+            seen.push(error, ctx.state.di)
+            ctx.status = 409
+            ctx.body = 'handled'
+          }
+        })
+        .use(inferdiKoa({
+          container: root, createScope: () => inner,
+          async setupScope() { throw setupError },
+          async disposeScope(scope, ctx) {
+            await tick()
+            seen.push(ctx.state.di)
+            await scope.dispose()
+          }
+        }))
+
+      expect(await requestText(app, '/')).toEqual({status: 409, body: 'handled'})
+      expect(seen).toEqual([inner, setupError, outer])
+      expect(inner.disposed).toBe(true)
+      expect(outer.disposed).toBe(false)
+      await outer.dispose()
+    })
+  })
+
+  it('rejects null in the selected slot', async () => {
+    const root = new TestRoot()
+    const app = new Koa<{di: null}>()
+      .use(async (ctx, next) => {
+        ctx.state.di = null
+        try {
+          await next()
+        } catch (error) {
+          ctx.status = 500
+          ctx.body = String(error)
+        }
+      })
+      .use(inferdiKoa({container: root}))
+
+    const response = await requestText(app, '/')
+    expect(response.status).toBe(500)
+    expect(response.body).toContain('request scope key "di"')
+    expect(root.createScopeCalls).toBe(0)
+  })
+
   it('creates one request scope and disposes it after a successful response', async () => {
     const root = new TestRoot()
     const app = new Koa()
@@ -165,7 +474,10 @@ describe('@inferdi/koa', () => {
     expect(root.scopes[0]?.disposed).toBe(true)
   })
 
-  it('resolves an input-refined async service from a real Container', async () => {
+  it.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('resolves an input-refined async service from a real Container ($runtime)', async ({Container}) => {
     const resourceDisposed = deferred()
     let resourceDisposeCalls = 0
     let scopeDisposeCalls = 0
@@ -181,7 +493,8 @@ describe('@inferdi/koa', () => {
           }
         }),
         ['requestId'],
-        'scoped'
+        'scoped',
+        'serviceLazy'
       )
     const app = new Koa()
       .use(inferdiKoa({
@@ -199,7 +512,10 @@ describe('@inferdi/koa', () => {
         }
       }))
       .use(async (ctx) => {
-        const service = await ctx.state.di.getAsync('service')
+        const lazy = ctx.state.di.get('serviceLazy')
+        const pending = lazy.get()
+        expect(ctx.state.di.getAsync('service')).toBe(pending)
+        const service = await pending
         ctx.body = { requestId: service.requestId }
       })
 
@@ -589,6 +905,58 @@ describe('@inferdi/koa', () => {
     expect(closeListeners).toBeGreaterThan(0)
   })
 
+  it.each([undefined, false])('handles a response finished during setup (autoDispose: %s)', async (autoDispose) => {
+    const root = new TestRoot()
+    const response = Object.assign(new EventEmitter(), {destroyed: false, writableFinished: false})
+    const setup = deferred()
+    const middleware = inferdiKoa({
+      container: root,
+      ...(autoDispose === false ? {autoDispose} : {}),
+      async setupScope() { await setup.promise }
+    })
+    const next = vi.fn(async () => {})
+    const context = {app: new EventEmitter(), res: response, state: {}} as unknown as Context
+    const handling = middleware(context, next)
+    response.writableFinished = true
+    response.emit('finish')
+    setup.resolve()
+    await handling
+
+    expect(root.scopes[0]?.disposeCalls).toBe(autoDispose === false ? 0 : 1)
+    expect(next).not.toHaveBeenCalled()
+    expect(response.listenerCount('close')).toBe(0)
+  })
+
+  it('observes an asynchronous disposer when an error handler is configured', async () => {
+    const root = new TestRoot()
+    const started = deferred()
+    const release = deferred()
+    const finished = deferred()
+    const onDisposeError = vi.fn()
+    const app = new Koa().use(inferdiKoa({
+      container: root,
+      onDisposeError,
+      async disposeScope(scope, ctx) {
+        expect(ctx.state.di).toBe(scope)
+        started.resolve()
+        await release.promise
+        await scope.dispose()
+        finished.resolve()
+      }
+    })).use((ctx) => { ctx.body = 'ok' })
+
+    try {
+      expect(await requestText(app, '/')).toEqual({status: 200, body: 'ok'})
+      await started.promise
+      expect(root.scopes[0]?.disposeCalls).toBe(0)
+    } finally {
+      release.resolve()
+    }
+    await finished.promise
+    expect(root.scopes[0]?.disposeCalls).toBe(1)
+    expect(onDisposeError).not.toHaveBeenCalled()
+  })
+
   it('removes the opposite listener and keeps cleanup idempotent', async () => {
     const root = new TestRoot()
     const app = inferdiKoa({ container: root })
@@ -723,7 +1091,7 @@ describe('@inferdi/koa', () => {
   it('restores an existing ctx.state key after setup-failure cleanup', async () => {
     const root = new TestRoot()
     const setupError = new Error('setup failed')
-    const previous = { existing: true }
+    const previous = new TestScope()
     const app = inferdiKoa({
       container: root,
       setupScope: () => {
@@ -741,6 +1109,7 @@ describe('@inferdi/koa', () => {
 
     expect(next).not.toHaveBeenCalled()
     expect(context.state.di).toBe(previous)
+    expect(previous.disposeCalls).toBe(0)
     expect(root.scopes[0]?.disposeCalls).toBe(1)
   })
 
@@ -821,9 +1190,11 @@ describe('@inferdi/koa', () => {
   it('supports synchronous response disposal hooks', async () => {
     const root = new TestRoot()
     const disposed: TestScope[] = []
+    const onDisposeError = vi.fn()
     const app = new Koa()
       .use(inferdiKoa({
         container: root,
+        onDisposeError,
         disposeScope: (scope, ctx) => {
           expect(ctx.state.di).toBe(scope)
           disposed.push(scope)
@@ -836,6 +1207,7 @@ describe('@inferdi/koa', () => {
     const response = await requestJson(app, '/ok')
 
     expect(response.status).toBe(200)
+    expect(onDisposeError).not.toHaveBeenCalled()
     expect(disposed).toEqual([root.scopes[0]])
   })
 

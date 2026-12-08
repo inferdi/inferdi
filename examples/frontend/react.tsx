@@ -1,5 +1,6 @@
 import { Container } from '@inferdi/inferdi'
 import {inferdiReact} from '@inferdi/react'
+import {inferdiReactScope} from '@inferdi/react/scopes'
 import {type PropsWithChildren} from 'react'
 
 /*
@@ -48,9 +49,9 @@ function createProjectsPageScope(parent: AppContainer) {
 }
 
 const AppDI = inferdiReact<AppContainer>()
-const PageDI = AppDI.createScope({
+const PageDI = inferdiReactScope(AppDI, {
   createScope: (parent): PageContainer => createProjectsPageScope(parent),
-  onDisposeError: (error) => console.error(error)
+  onDisposeError: (error) => { console.error(error) }
 })
 
 export function AppDIProvider({ children }: PropsWithChildren) {

@@ -1,7 +1,8 @@
 import { Hono, type Context } from 'hono'
 import { streamText } from 'hono/streaming'
 import {describe, expect, it, vi} from 'vitest'
-import {Container} from '@inferdi/inferdi'
+import {Container as ProductionContainer} from '@inferdi/inferdi/production'
+import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
 import {
   inferdiHono,
   skipInferdiDispose,
@@ -100,6 +101,216 @@ function json(error: Error, c: Context, status = 500) {
 }
 
 describe('@inferdi/hono', () => {
+  it('restores a shadowed scope before the enclosing Hono cleanup', async () => {
+    const outer = new TestRoot()
+    const inner = new TestRoot()
+    const cleaned: TestScope[] = []
+    const app = new Hono()
+      .use(inferdiHono({
+        container: outer,
+        async disposeScope(scope, context) {
+          expect(context.var.di).toBe(scope)
+          await scope.dispose()
+          cleaned.push(scope)
+        }
+      }))
+      .use(inferdiHono({
+        container: inner,
+        async disposeScope(scope, context) {
+          expect(context.var.di).toBe(scope)
+          await scope.dispose()
+          cleaned.push(scope)
+        }
+      }))
+      .get('/', (context) => {
+        expect(context.var.di).toBe(inner.scopes[0])
+        return context.text('ok')
+      })
+
+    expect(await (await app.request('/')).text()).toBe('ok')
+    expect(cleaned).toEqual([inner.scopes[0], outer.scopes[0]])
+  })
+
+  it('keeps a manually owned inner scope visible after outer cleanup', async () => {
+    const outer = new TestRoot()
+    const middle = new TestRoot()
+    const inner = new TestRoot()
+    let visible: TestScope | undefined
+    const app = new Hono<{Variables: {di: TestScope}}>()
+      .use(async (context, next) => {
+        await next()
+        visible = context.var.di
+      })
+      .use(inferdiHono({
+        container: outer,
+        async disposeScope(scope, context) {
+          expect(context.var.di).toBe(scope)
+          await scope.dispose()
+        }
+      }))
+      .use(inferdiHono({container: middle}))
+      .use(inferdiHono({container: inner, autoDispose: false}))
+      .get('/', (context) => context.text('ok'))
+
+    expect(await (await app.request('/')).text()).toBe('ok')
+    expect(outer.scopes[0]?.disposeCalls).toBe(1)
+    expect(middle.scopes[0]?.disposeCalls).toBe(1)
+    expect(visible).toBe(inner.scopes[0])
+    expect(visible?.disposeCalls).toBe(0)
+    await visible?.dispose()
+  })
+
+  it('surfaces the development diagnostic for an unready setup read and closes its scope', async () => {
+    const root = new DevelopmentContainer()
+      .declareScopeInputs<{requestId: string}>()
+      .registerFactory('value', (c) => c.get('requestId'), ['requestId'], 'scoped')
+    let seen: Error | undefined
+    const closed = vi.fn()
+    const handler = vi.fn()
+    const app = new Hono()
+      .use(inferdiHono({
+        container: root,
+        setupScope(scope) {
+          Reflect.apply(scope.get, scope, ['value'])
+        },
+        async disposeScope(scope, context) {
+          expect(context.var.di).toBe(scope)
+          await scope.dispose()
+          closed(scope.disposed)
+        }
+      }))
+      .get('/', handler)
+      .onError((error, context) => {
+        seen = error
+        return context.text('setup failed', 500)
+      })
+
+    expect((await app.request('/')).status).toBe(500)
+    expect(seen?.message).toContain('"requestId" for factory "value"')
+    expect(closed).toHaveBeenCalledExactlyOnceWith(true)
+    expect(handler).not.toHaveBeenCalled()
+  })
+
+  it.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('rejects a string in the app-declared di slot before creating a scope ($runtime)', async ({Container}) => {
+    const root = new Container().registerValue('service', 'ready')
+    const createScope = vi.spyOn(root, 'createScope')
+    let downstream = false
+    const app = new Hono<{Variables: {di: string}}>()
+      .use(async (c, next) => {
+        c.set('di', 'upstream')
+        await next()
+      })
+      .use(inferdiHono({container: root}))
+      .get('/', (c) => {
+        downstream = true
+        return c.text(c.var.di.toUpperCase())
+      })
+      .onError((error, c) => c.json({message: error.message, upstream: c.var.di}, 500))
+
+    const response = await app.request('/')
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({
+      message: expect.stringMatching(/request scope key "di".*Choose a different key/),
+      upstream: 'upstream'
+    })
+    expect(downstream).toBe(false)
+    expect(createScope).not.toHaveBeenCalled()
+  })
+
+  it.each([false, true])('guards a custom slot (collision during creation: %s)', async (late) => {
+    type Env = {Variables: {requestScope?: string | TestScope}}
+    const root = new TestRoot()
+    const disposalError = new Error('cleanup failed')
+    root.nextScope = new TestScope({disposeError: disposalError})
+    const disposeScope = vi.fn((scope: TestScope) => scope.dispose())
+    const setupScope = vi.fn()
+    const cleanupReports: unknown[] = []
+    const onDisposeError = vi.fn((error: unknown, c: Context<Env>) => {
+      cleanupReports.push([error, c.var.requestScope])
+    })
+    const app = new Hono<Env>()
+      .use(async (c, next) => {
+        if (!late) c.set('requestScope', 'upstream')
+        await next()
+      })
+      .use(inferdiHono<TestRoot, Env, 'requestScope'>({
+        container: root,
+        key: 'requestScope',
+        async createScope(parent, c) {
+          const scope = parent.createScope()
+          await Promise.resolve()
+          c.set('requestScope', 'upstream')
+          return scope
+        },
+        setupScope,
+        disposeScope,
+        onDisposeError,
+        autoDispose: false
+      }))
+      .get('/', () => { throw new Error('downstream should not run') })
+      .onError((error, c) => c.json({message: error.message, upstream: c.var.requestScope}, 500))
+
+    const response = await app.request('/')
+    expect(response.status).toBe(500)
+    expect(await response.json()).toEqual({
+      message: expect.stringMatching(/request scope key "requestScope".*Choose a different key/),
+      upstream: 'upstream'
+    })
+    expect(setupScope).not.toHaveBeenCalled()
+    expect(root.createScopeCalls).toBe(late ? 1 : 0)
+    expect(disposeScope).toHaveBeenCalledTimes(late ? 1 : 0)
+    expect(cleanupReports).toEqual(late ? [[disposalError, 'upstream']] : [])
+    if (late) expect(root.scopes[0]?.disposeCalls).toBe(1)
+  })
+
+  it.each([false, true])('preserves upstream di with a separate key (existing scope: %s)', async (occupied) => {
+    const previous = new TestScope()
+    const root = new TestRoot()
+    const app = new Hono<{Variables: {di: string; requestScope?: TestScope}}>()
+      .use(async (c, next) => {
+        c.set('di', 'upstream')
+        if (occupied) c.set('requestScope', previous)
+        await next()
+      })
+      .use(inferdiHono({
+        container: root,
+        key: 'requestScope',
+        setupScope(scope, c) {
+          expect(scope).not.toBe(previous)
+          expect(c.var.requestScope).toBe(scope)
+        }
+      }))
+      .get('/', (c) => c.json({
+        upstream: c.var.di.toUpperCase(),
+        service: c.var.requestScope.get('users').profile('1')
+      }))
+
+    const response = await app.request('/')
+    expect(response.status).toBe(200)
+    expect(await response.json()).toEqual({upstream: 'UPSTREAM', service: {id: '1', requestId: ''}})
+    expect(root.scopes[0]?.disposeCalls).toBe(1)
+    expect(previous.disposeCalls).toBe(0)
+  })
+
+  it('rejects null in the selected slot', async () => {
+    const root = new TestRoot()
+    const app = new Hono<{Variables: {di: null}}>()
+      .onError((error, c) => c.text(error.message, 500))
+      .use(async (c, next) => {
+        c.set('di', null)
+        await next()
+      })
+      .use(inferdiHono({container: root}))
+
+    const response = await app.request('/')
+    expect(response.status).toBe(500)
+    expect(await response.text()).toContain('request scope key "di"')
+    expect(root.createScopeCalls).toBe(0)
+  })
+
   it('creates one request scope and disposes it after a successful response', async () => {
     const root = new TestRoot()
     const app = new Hono<InferdiHonoEnv<TestRoot>>()
@@ -118,7 +329,10 @@ describe('@inferdi/hono', () => {
     expect(root.scopes[0]?.disposed).toBe(true)
   })
 
-  it('resolves an input-refined async service from a real Container', async () => {
+  it.each([
+    {runtime: 'production', Container: ProductionContainer},
+    {runtime: 'development', Container: DevelopmentContainer}
+  ])('resolves an input-refined async service from a real Container ($runtime)', async ({Container}) => {
     const resourceDisposed = deferred()
     let resourceDisposeCalls = 0
     let scopeDisposeCalls = 0
@@ -134,7 +348,8 @@ describe('@inferdi/hono', () => {
           }
         }),
         ['requestId'],
-        'scoped'
+        'scoped',
+        'serviceLazy'
       )
     const app = new Hono()
 
@@ -153,7 +368,10 @@ describe('@inferdi/hono', () => {
       }
     }))
     app.get('/service', async (c) => {
-      const service = await c.var.di.getAsync('service')
+      const lazy = c.var.di.get('serviceLazy')
+      const pending = lazy.get()
+      expect(c.var.di.getAsync('service')).toBe(pending)
+      const service = await pending
       return c.json({ requestId: service.requestId })
     })
 
@@ -805,7 +1023,7 @@ describe('@inferdi/hono', () => {
     const disposeError = new Error('dispose failed')
     root.nextScope = new TestScope({ disposeError })
     const middleware = inferdiHono({ container: root })
-    const fakeContext = { set: () => {} } as unknown as Context
+    const fakeContext = { get: () => undefined, set: () => {} } as unknown as Context
     const errorSpy = vi.spyOn(console, 'error').mockImplementation(() => {})
 
     await expect(
@@ -826,7 +1044,7 @@ describe('@inferdi/hono', () => {
     const root = new TestRoot()
     const nextError = new Error('next failed')
     const middleware = inferdiHono({ container: root })
-    const fakeContext = { set: () => {} } as unknown as Context
+    const fakeContext = { get: () => undefined, set: () => {} } as unknown as Context
 
     await expect(
       middleware(fakeContext, async () => {
@@ -899,6 +1117,45 @@ describe('@inferdi/hono', () => {
     expect(await response.text()).toBe('stream')
     expect(scope.disposeCalls).toBe(1)
     expect(scope.disposed).toBe(true)
+  })
+
+  it('leaves a cancelled response body scope with the stream owner', async () => {
+    const root = new TestRoot()
+    const cancelled = deferred()
+    const app = new Hono<InferdiHonoEnv<TestRoot>>()
+    let exposed: TestScope | undefined
+
+    app.use('*', inferdiHono({container: root}))
+    app.get('/stream', (c) => {
+      const scope = c.var.di
+      exposed = scope
+      skipInferdiDispose(c)
+      const body = new ReadableStream<string>({
+        start(controller) {
+          controller.enqueue(scope.get('users').profile('first').id)
+        },
+        async cancel() {
+          try {
+            expect(scope.disposeCalls).toBe(0)
+            expect(c.var.di).toBe(scope)
+            await scope.dispose()
+          } finally {
+            cancelled.resolve()
+          }
+        }
+      })
+      return new Response(body)
+    })
+
+    const response = await app.request('/stream')
+    const reader = response.body!.getReader()
+    expect(await reader.read()).toEqual({done: false, value: 'first'})
+    expect(exposed).toBe(root.scopes[0])
+    expect(exposed?.disposed).toBe(false)
+    await reader.cancel()
+    await cancelled.promise
+    expect(exposed?.disposed).toBe(true)
+    expect(exposed?.disposeCalls).toBe(1)
   })
 
   it('skipInferdiDispose does not skip disposal when the request fails', async () => {

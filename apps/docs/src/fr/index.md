@@ -1,6 +1,6 @@
 ---
 layout: home
-description: "Un conteneur DI sans dépendances ni décorateurs, avec graphes vérifiés, durées de vie explicites et libération prévisible des ressources."
+description: "Injection de dépendances pour TypeScript avec graphe vérifié, diagnostics en développement et runtime de production compact."
 ---
 
 <script setup>
@@ -9,7 +9,7 @@ import HomeShowcase from '../../.vitepress/theme/HomeShowcase.vue'
 
 <HomeShowcase locale="fr" />
 
-## TypeScript voit tout le graphe
+## TypeScript vérifie le graphe de dépendances {#typescript-voit-tout-le-graphe}
 
 Chaque enregistrement renvoie un nouveau type de conteneur qui conserve sa clé, sa valeur, sa durée de vie, ses relations asynchrones et ses exigences de scope.
 
@@ -54,7 +54,8 @@ const users = container.get('users')
   <a href="/fr/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>Variables de contexte typées pour Workers, Bun et Node.</span></a>
   <a href="/fr/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>Scopes de requête liés au cycle de vie du middleware.</span></a>
   <a href="/fr/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>Scopes de requête typés pour les middlewares et les routes.</span></a>
-  <a href="/fr/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Types propres aux routes transmis aux services de requête.</span></a>
+  <a href="/fr/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Scopes de requête pour Elysia ^1.4.20 avec initialisation après validation.</span></a>
+  <a href="/fr/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Scopes de requête après validation avec Elysia 2.0.0-rc.7.</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

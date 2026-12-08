@@ -34,6 +34,8 @@ Usa el contenedor en una prueba de integración cuando quieras comprobar el graf
 Usa `.override()` cuando las pruebas necesitan reemplazar un registro existente por un mock.
 
 ```ts
+import { Container } from '@inferdi/inferdi/testing'
+
 function buildContainer() {
   return new Container()
     .registerClass('logger', ConsoleLogger, [])
@@ -46,7 +48,18 @@ const c = buildContainer()
   .override('db', mockDb)
 ```
 
-El valor del override debe ser asignable al tipo registrado original. Las claves ausentes y los mocks incompatibles son errores de TypeScript.
+El valor de reemplazo debe ser asignable al tipo de servicio registrado para cada clave posible. Si los servicios necesitan valores distintos, estrecha el tipo de la clave antes de llamar a `.override()`.
+
+```ts
+const app = new Container()
+  .registerFactory('port', (): number => 80)
+  .registerFactory('host', (): string => 'localhost')
+
+function replace(key: 'port' | 'host') {
+  if (key === 'port') return app.override(key, 8080)
+  return app.override(key, 'test')
+}
+```
 
 ## Providers tipados
 
@@ -70,10 +83,10 @@ Aplica los overrides antes de resolver el grafo de dependencias:
 
 ```ts
 const logger = c.get('logger')
-c.override('logger', mockLogger)
+c.override('logger', mockLogger) // LATE_OVERRIDE
 ```
 
-La segunda línea lanza una excepción porque el valor singleton ya está en la caché local de este contenedor. La comprobación se basa deliberadamente en esa caché: también detecta valores scoped almacenados en el scope actual, `registerValue` y overrides repetidos. Con el valor predeterminado `{fast: false}`, las resoluciones transient y los valores propiedad de un ancestro que se resuelven desde un hijo no se guardan en la caché local, por lo que no se registran. Los scopes fast pueden reflejar singletons delegados en su caché local y no admiten mutaciones después de activarse. Un transient devuelto anteriormente permanece en manos de quien lo recibió, mientras que las resoluciones posteriores devuelven el mock. Este límite forma parte del contrato, pero no justifica overrides tardíos: aplicarlos antes de resolver el grafo evita dividirlo.
+Desarrollo rechaza reemplazos de servicios activos o en caché. También puede rechazar un reemplazo si un consumidor en caché ya leyó la dependencia, aunque sea transient. Algunas lecturas finalizadas no dejan rastro que permita bloquear un reemplazo. Crea un grafo o scope nuevo cuando una prueba necesite otra dependencia.
 
 ## Propiedad
 
@@ -88,3 +101,36 @@ const scope = root.createScope().override('db', mockDb)
 ```
 
 La raíz y los scopes hermanos no se ven afectados. Los overrides a nivel del padre son visibles a través de la búsqueda habitual en el padre.
+
+## Selección del runtime
+
+Consulta [Desarrollo y producción](../guide/runtime-selection) para ver un ejemplo y comprobar la compilación.
+
+Si la aplicación llama internamente a `new Container()`, ejecuta Vitest con `NODE_OPTIONS=--conditions=development`. Comprueba el constructor del objeto antes de estrechar su tipo y aplicar la sustitución.
+
+```ts
+import { Container, type ModuleContainer, type Spec } from '@inferdi/inferdi'
+import { Container as Testing } from '@inferdi/inferdi/testing'
+
+type Config = { port: Spec<number> }
+type Address = { address: Spec<string> }
+
+const services = (c: ModuleContainer<Config>) =>
+  c.registerFactory('address', (r) => `:${r.get('port')}`)
+
+const fixture = new Testing()
+  .registerFactory('port', () => 80)
+  .use(services)
+  .override('port', 81)
+fixture.get('address') // ':81'
+
+function buildApp() {
+  return new Container().registerFactory('port', () => 80).use(services)
+}
+
+const app = buildApp()
+if (app.constructor !== Testing) throw new Error('Run with --conditions=development')
+const appFixture = app as Testing<Config & Address>
+appFixture.override('port', 82)
+appFixture.get('address') // ':82'
+```

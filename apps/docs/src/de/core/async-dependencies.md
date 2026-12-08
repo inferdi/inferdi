@@ -133,9 +133,9 @@ try {
 
 `await using`, `dispose()` und `Symbol.asyncDispose` unterstützen eigene asynchrone Ressourcen. Synchrones `using` kann ein gecachtes Promise nicht entpacken und meldet diesen Fehlgebrauch.
 
-Vor diesem synchronen Fehler registriert InferDI bei einem gecachten nativen Promise einen Ablehnungsbeobachter. Eine spätere Ablehnung löst dadurch kein `unhandledRejection` aus. Das Promise wird weder abgewartet noch wird ein benutzerdefiniertes Thenable assimiliert.
+Bei der synchronen Freigabe beobachtet InferDI nach Möglichkeit Ablehnungen gecachter nativer Promises und nativer Promises, die eine bereits aufgerufene Freigabemethode zurückgibt. Benutzerdefinierte Thenables werden nicht gestartet.
 
-Fehlgeschlagene Singleton- oder scoped Initialisierungen bleiben gecacht, ohne automatische Wiederholung. Für einen neuen Versuch muss die Anwendung einen neuen Root oder Scope erstellen. Scheitert eine spätere Abhängigkeit in der Vorprüfung, behalten früher gestartete Initialisierungen ihren Cache- und Besitzstatus.
+Fehlgeschlagene Singleton- oder scoped Initialisierungen bleiben gecacht, ohne automatische Wiederholung. Für einen neuen Versuch muss die Anwendung einen neuen Root oder Scope erstellen. Scheitert eine spätere Abhängigkeit in der Vorprüfung, behalten früher gestartete Initialisierungen ihren Cache- und Besitzstatus. InferDI beobachtet nach Möglichkeit Ablehnungen bereits abgefragter Klassen- und Factory-Initialisierungen. Für über `registerValue()`, Scope-Eingaben oder `.override()` bereitgestellte Promises bleibt der Aufrufer verantwortlich.
 
 Ein Abhängigkeitsfehler kann mehrere gecachte Initialisierungs-Promises ablehnen. Die asynchrone Freigabe meldet dasselbe `Error`-Objekt nur einmal. Verschiedene Fehlerobjekte bleiben separate Ursachen im `AggregateError`, auch bei gleichem Nachrichtentext.
 
@@ -160,7 +160,9 @@ Auf oberster Ebene folgt `getAsync('dbPromise')` der JavaScript-`await`-Semantik
 
 ## Dynamische Grenzen
 
-- Verwende readonly Abhängigkeitstupel für `registerAsyncFactory` und für `registerClass`, wenn das Tupel einen asynchronen Schlüssel wählen kann. InferDI klassifiziert die asynchronen Positionen einmal und behält die Tupelreferenz. Inline-Literale werden als readonly Tupel abgeleitet.
+- Wenn eine optionale Position, ein Restparameter oder eine Union von Tupeln sowohl synchrone als auch asynchrone Pfade zulässt, löse die Klasse mit `getAsync()` auf. Ihr Begleiter hat den Typ `Lazy<Class> | AsyncLazy<Class>`. Die Klasse ist garantiert asynchron, wenn jede Tupelvariante eine erforderliche Position mit einem stets asynchronen Schlüssel hat.
+- Jede vorhandene positionale Abhängigkeit muss ein String- oder Symbolschlüssel sein. Ohne `exactOptionalPropertyTypes` drückst du ausgelassene Abhängigkeiten mit einer Union von Tupellängen aus, etwa `readonly [] | readonly ["db"]`.
+- Verwende readonly Abhängigkeitstupel für `registerAsyncFactory` und für `registerClass`, wenn das Tupel einen asynchronen Schlüssel wählen kann. InferDI hält die Reihenfolge der Abhängigkeitsschlüssel bei der Registrierung fest. Inline-Literale werden als readonly Tupel abgeleitet.
 - Deklarative Zyklen und Lebensdauerverletzungen bei kalter Auflösung scheitern während der synchronen Vorprüfung. Zugriffe über erfasste Container nach einer Promise-Grenze erzeugen dynamische Kanten außerhalb dieser Analyse.
 - `AsyncLazy<T>` verzögert die Auflösung, ergänzt aber keine Wiederholungen, Abbrüche oder Rollbacks.
 - Ein bereits gestarteter asynchroner transienter Service kann ohne Freigabezugriff weiterlaufen, wenn eine spätere Abhängigkeit in der Vorprüfung scheitert.
@@ -189,3 +191,4 @@ const database = await container.getAsync('database')
 //    ^?
 ```
 
+Der Resolver einer Factory mit Abhängigkeitstupel prüft Zugriffe anhand seiner eigenen Registrierung, auch nach `await`. Ein separat erfasster Container wird weiterhin als DI-Vorgang geprüft. Die Entwicklungslaufzeit kann unter Umständen nicht feststellen, welche asynchrone Initialisierung den Zugriff ausgelöst hat.

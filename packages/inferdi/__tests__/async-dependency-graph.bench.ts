@@ -1,5 +1,8 @@
+import {Container as Development} from '../src/development'
 import {bench, describe} from 'vitest'
-import {Container, type Lifetime} from '../src/Container'
+import {Container, type Lifetime} from '../src/production'
+
+const createContainer = (development: boolean): Container => development ? new Development() : new Container()
 
 export let sink: unknown
 
@@ -63,7 +66,7 @@ function buildMatrixGraph(
   shape: MatrixShape,
   lifetime: Lifetime
 ): {container: MatrixContainer; asyncKeys: readonly string[]} {
-  let container = new Container({fast}) as unknown as MatrixContainer
+  let container = createContainer(!fast) as unknown as MatrixContainer
   const deps: string[] = []
   const asyncKeys: string[] = []
 
@@ -277,7 +280,7 @@ describe('registration-time async classification', () => {
   })
 })
 
-describe('async dependency fast-lane matrix', () => {
+describe('async dependency runtime comparison', () => {
   const shapes: readonly MatrixShape[] = [
     {name: 'factory 0 deps', target: 'factory', totalDeps: 0, asyncPositions: []},
     {name: 'factory 1 sync / 0 async', target: 'factory', totalDeps: 1, asyncPositions: []},
@@ -293,7 +296,7 @@ describe('async dependency fast-lane matrix', () => {
   ]
 
   for (const fast of [false, true]) {
-    const contract = fast ? 'fast' : 'checked'
+    const contract = fast ? 'production' : 'development'
 
     for (const shape of shapes) {
       const transient = buildMatrixGraph(fast, shape, 'transient')

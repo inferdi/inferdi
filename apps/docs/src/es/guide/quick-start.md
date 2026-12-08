@@ -1,6 +1,10 @@
+---
+description: "Instala InferDI, resuelve tu primer servicio tipado, añade un scope por petición y configura el runtime de desarrollo y producción."
+---
+
 # Inicio rápido
 
-Empieza con dos clases normales y una cadena de composición explícita. Los scopes de petición llegan después, cuando el grafo básico ya está claro.
+Crea un directorio de usuarios, resuélvelo por clave y da un contexto propio a cada petición.
 
 ## Instalación
 
@@ -20,53 +24,51 @@ yarn add @inferdi/inferdi
 
 :::
 
+Usa TypeScript 5.2 o posterior. Encontrarás los comandos para Bun y Deno en [Instalación](./installation).
+
 ## Construir el grafo
 
-<<< ../../../snippets/quick-start-sync.ts
+En `quick-start-sync.ts`, registra el mapa de nombres e indica su clave en la tupla de dependencias. InferDI pasa el mapa al constructor de `UserDirectory`.
 
-`UserService` no importa InferDI. El código de composición elige `Logger`, da nombre a ambos registros y fija el orden del constructor. El tipo devuelto para `root` ya contiene los dos servicios.
+<<< ../../../snippets/quick-start-sync.ts#graph
 
-Si cambias el constructor y olvidas actualizar el grafo, el error aparece donde ensamblas la aplicación:
+## Resolver un servicio tipado {#resolver-servicios}
+
+Añade estas líneas al mismo archivo. TypeScript infiere `UserDirectory` a partir de la clave `'users'`. Al ejecutar el archivo con tus herramientas de TypeScript, la llamada imprime `Ada`.
+
+<<< ../../../snippets/quick-start-sync.ts#resolve
+
+Prueba a cambiar la tupla de dependencias del registro a `['userName']`. TypeScript marca el registro en el editor o al ejecutar `tsc`, porque el grafo contiene `'userNames'`.
 
 ```ts twoslash
-// @errors: 2345
+// @errors: 2554
 import { Container } from '@inferdi/inferdi'
 
-class Logger {
-  info(message: string) {}
-}
-
-class UserService {
-  constructor(readonly logger: Logger, readonly region: string) {}
+class UserDirectory {
+  constructor(private readonly names: ReadonlyMap<string, string>) {}
 }
 
 new Container()
-  .registerClass('logger', Logger, [])
-  .registerClass('users', UserService, ['logger']) // [!code error]
+  .registerValue('userNames', new Map([['u1', 'Ada']]))
+  .registerClass('users', UserDirectory, ['userName']) // [!code error]
 ```
 
-Así funciona el estado de tipo del grafo: cada registro refina el tipo del contenedor y las operaciones posteriores deben encajar con lo ya declarado.
+Restaura `['userNames']` antes de continuar.
 
-## Resolver servicios
+## Compartir el directorio y aislar cada petición {#elegir-tiempos-de-vida}
 
-`root.get('users')` devuelve `UserService` de forma síncrona. El tiempo de vida predeterminado es `singleton`, así que las llamadas posteriores reciben la instancia en caché.
+Mantén `'users'` como `singleton`, el valor predeterminado. Las lecturas reutilizan el mismo directorio, también desde los scopes hijos. El ID cambia en cada petición. Decláralo como entrada de scope y usa `scoped` para tener una instancia de `RequestUsers` por scope de petición.
 
-Los datos de petición necesitan un límite más corto. Decláralos como entrada de scope y entrégalos al abrir un scope hijo:
+Guarda este archivo como `quick-start-scope.ts` junto al primero.
 
 <<< ../../../snippets/quick-start-scope.ts
 
-El bloque `finally` cierra el hijo aunque falle el trabajo de la petición. `scope.dispose()` libera el `RequestLog` propiedad del scope; el valor `request` sigue siendo propiedad de la aplicación. Si tu toolchain de TypeScript admite Explicit Resource Management, puedes expresar el mismo cleanup con `await using`.
+`await handle('req-1', 'u1')` devuelve `{ requestId: 'req-1', name: 'Ada' }`. El bloque `finally` cierra el scope hijo aunque falle el trabajo de la petición. Los datos devueltos pueden sobrevivir al scope. El directorio compartido pertenece al contenedor raíz, que cierras al apagar la aplicación. Usa `transient` cuando necesites crear el servicio en cada resolución. [Entradas de scope](../core/scope-inputs) · [Scopes y liberación](../core/scopes)
 
-## Elegir tiempos de vida
+## Activar los diagnósticos de desarrollo
 
-| Tiempo de vida | Política de instancia | Dueño de la caché | Dueño del cleanup |
-|---|---|---|---|
-| `singleton` | una por dueño del registro | root o dueño del registro | ese contenedor |
-| `scoped` | una por scope que resuelve | scope hijo | ese scope |
-| `transient` | una por resolución | ninguno | llamador |
+Con el paquete de npm y el import raíz del ejemplo, ejecuta el código compilado con `node --conditions=development dist/main.js` para activar los diagnósticos. En [Desarrollo y producción](./runtime-selection) encontrarás un ejemplo para comprobar el grafo y seleccionar la implementación para el despliegue.
 
-Los valores entregados mediante `registerValue`, `.override()` o entradas de scope también pertenecen a la aplicación. Un singleton no puede depender directamente de un servicio con scope o transitorio; InferDI rechaza la relación en los tipos y la comprueba otra vez en el contrato de runtime predeterminado.
+## Continuar en tu aplicación {#siguiente-paso}
 
-## El siguiente paso {#siguiente-paso}
-
-[Por qué InferDI](./why-inferdi) explica las decisiones de diseño y [Seguridad de tipos](../core/type-safety) cubre todas las comprobaciones del grafo. [Scopes y liberación](../core/scopes) detalla la propiedad; [Adaptadores](../adapters/) conecta los scopes con el ciclo de vida de la aplicación.
+Separa las definiciones de servicios de su ensamblado en la [raíz de composición](./composition-root) o incorpora scopes tipados con los [adaptadores de framework](../adapters/). [Por qué InferDI](./why-inferdi) explica la arquitectura de este flujo de trabajo.

@@ -1,7 +1,10 @@
 import {afterEach, beforeEach, describe, expect, it} from 'vitest'
-import {Container} from '../src/Container'
+import {runInNewContext} from 'node:vm'
+import {Container as Development} from '../src/development'
+import type {Container} from '../src/production'
 import {
   OrderedDisposable,
+  runtimes,
   Throwing,
   TrackableAsync
 } from './helpers'
@@ -53,7 +56,7 @@ function deferred<T>(): {
 
 const turn = (): Promise<void> => new Promise((resolve) => setImmediate(resolve))
 
-describe('compact async dependency graph — resolution', () => {
+describe.each(runtimes)('%s — compact async dependency graph — resolution', (_runtime, Container) => {
   it('always defers user factory code behind a native Promise', async () => {
     let calls = 0
     const c = new Container().registerAsyncFactory(
@@ -73,11 +76,11 @@ describe('compact async dependency graph — resolution', () => {
     expect(calls).toBe(1)
   })
 
-  it.each([false, true])(
-    'preserves the zero-async continuation order with fast=%s',
-    async (fast) => {
+  it(
+    'preserves the zero-async continuation order',
+    async () => {
       const events: string[] = []
-      const c = new Container({fast})
+      const c = new Container()
         .registerValue('dependency', 1)
         .registerAsyncFactory('value', (dependency) => {
           events.push(`factory:${dependency}`)
@@ -101,11 +104,11 @@ describe('compact async dependency graph — resolution', () => {
     }
   )
 
-  it.each([false, true])(
-    'preserves the one-async continuation order with fast=%s',
-    async (fast) => {
+  it(
+    'preserves the one-async continuation order',
+    async () => {
       const events: string[] = []
-      const c = new Container({fast})
+      const c = new Container()
         .registerAsyncFactory('dependency', () => 1, [])
         .registerAsyncFactory('value', (dependency) => {
           events.push(`factory:${dependency}`)
@@ -130,11 +133,11 @@ describe('compact async dependency graph — resolution', () => {
     }
   )
 
-  it.each([false, true])(
-    'preserves the multi-async continuation order with fast=%s',
-    async (fast) => {
+  it(
+    'preserves the multi-async continuation order',
+    async () => {
       const events: string[] = []
-      const c = new Container({fast})
+      const c = new Container()
         .registerAsyncFactory('first', () => 1, [])
         .registerAsyncFactory('second', () => 2, [])
         .registerAsyncFactory('value', (first, second) => {
@@ -287,7 +290,7 @@ describe('compact async dependency graph — resolution', () => {
   })
 })
 
-describe('compact async dependency graph — single-flight and lifetimes', () => {
+describe.each(runtimes)('%s — compact async dependency graph — single-flight and lifetimes', (_runtime, Container) => {
   it('shares one singleton initialization across 100 callers', async () => {
     let calls = 0
     const c = new Container().registerAsyncFactory('db', async () => {
@@ -368,8 +371,8 @@ describe('compact async dependency graph — single-flight and lifetimes', () =>
     expect(calls).toBe(1)
   })
 
-  it('uses the same compact path with fast enabled', async () => {
-    const c = new Container({fast: true})
+  it('joins a shared pending dependency through a nested scope', async () => {
+    const c = new Container()
       .registerAsyncFactory('db', async () => new Database(), [])
       .registerClass('repository', Repository, ['db'])
 
@@ -377,7 +380,7 @@ describe('compact async dependency graph — single-flight and lifetimes', () =>
   })
 })
 
-describe('compact async dependency graph — aborted preflight', () => {
+describe.each(runtimes)('%s — compact async dependency graph — aborted preflight', (_runtime, Container) => {
   let rejections: unknown[] = []
   let handler: (reason: unknown) => void
 
@@ -550,9 +553,154 @@ describe('compact async dependency graph — aborted preflight', () => {
     await expect(c.getAsync('parent')).rejects.toBe(error)
     expect(c.get('ready')).toBe(1)
   })
+
+  it('keeps the original error and observes later initializations without subscribing to external Promises', async () => {
+    const original = new Error('lookup failed')
+    const observation = new Error('constructor failed')
+    const trace: string[] = []
+    const proxy = new Proxy({}, {
+      getPrototypeOf() { trace.push('proxy prototype'); throw observation },
+      get() { trace.push('proxy property'); throw observation }
+    })
+    const opaque = Promise.resolve(1)
+    Object.defineProperty(opaque, 'constructor', {
+      get() { trace.push('constructor'); throw observation }
+    })
+    const ready = {}
+    const fulfilled = Promise.resolve(ready)
+    Object.defineProperty(ready, 'then', {
+      get() { trace.push('fulfilled then'); throw observation }
+    })
+    Object.defineProperty(fulfilled, 'constructor', {
+      get() { trace.push('input constructor'); throw observation }
+    })
+    const graph = new Container()
+      .registerValue('proxy', proxy)
+      .registerValue('opaque', opaque)
+      .declareScopeInputs<{fulfilled: Promise<object>}>()
+      .registerFactory('started', () => runInNewContext('Promise.reject(new Error("cross-realm failure"))') as Promise<number>)
+      .registerFactory('bad', (): number => { throw original })
+      .registerAsyncFactory('consumer', (_proxy, _opaque, _fulfilled, _started, _bad) => 1,
+        ['proxy', 'opaque', 'fulfilled', 'started', 'bad'], 'scoped')
+    const scope = graph.createScope({fulfilled})
+
+    await expect(scope.getAsync('consumer')).rejects.toBe(original)
+    await turn()
+    expect(trace).toEqual([])
+    expect(rejections).toEqual([])
+  })
+
+  it('uses the origin at the read even when the failing dependency closes the scope', async () => {
+    const failure = new Error('later dependency failed')
+    const external = Promise.resolve(7)
+    let reads = 0
+    Object.defineProperty(external, 'constructor', {get() { reads++; return Promise }})
+    const root = new Container()
+    const scope = root.createScope().registerValue('external', external)
+    const graph = scope.registerFactory('bad', (): number => {
+      scope[Symbol.dispose]()
+      throw failure
+    }, 'transient').registerAsyncFactory('consumer', (_external, _bad) => 1, ['external', 'bad'], 'transient')
+
+    await expect(graph.getAsync('consumer')).rejects.toBe(failure)
+    expect(graph.disposed).toBe(true)
+    expect(reads).toBe(0)
+  })
+
+  it('observes earlier transient and warm scoped initialization without changing their result', async () => {
+    const pending = deferred<number>()
+    const legacy = deferred<number>()
+    const failure = new Error('later dependency failed')
+    const rejected = new Error('earlier rejections')
+    const root = new Container()
+      .registerFactory('legacy', () => legacy.promise, 'scoped')
+      .registerAsyncFactory('transient', () => pending.promise, [], 'transient')
+      .registerFactory('bad', (): number => { throw failure })
+      .registerAsyncFactory('consumer', (_legacy, _transient, _bad) => 1, ['legacy', 'transient', 'bad'], 'transient')
+    const scope = root.createScope()
+    expect(scope.get('legacy')).toBe(legacy.promise)
+
+    await expect(scope.getAsync('consumer')).rejects.toBe(failure)
+    legacy.reject(rejected)
+    pending.reject(rejected)
+    await turn()
+    expect(rejections).toEqual([])
+    await expect(scope.dispose()).rejects.toBe(rejected)
+  })
+
+  it.each([false, true])('distinguishes late value and factory registrations with scope input=%s', async withInput => {
+    const external = Promise.resolve(1)
+    let reads = 0
+    Object.defineProperty(external, 'constructor', {get() { reads++; return Promise }})
+    const lateInitialization = deferred<number>()
+    const failure = new Error('later dependency failed')
+    const deps = withInput ? ['input', 'lateValue', 'lateFactory', 'bad'] : ['lateValue', 'lateFactory', 'bad']
+    const root = new Container().declareScopeInputs<{input: Promise<number>}>()
+      .registerFactory('bad', (): number => { throw failure })
+      .registerAsyncFactory('consumer', () => 1, deps as never, 'transient')
+    const scope = root.createScope(withInput ? {input: external} : {})
+      .registerValue('lateValue', external)
+      .registerFactory('lateFactory', () => lateInitialization.promise, 'transient')
+
+    await expect(scope.getAsync('consumer')).rejects.toBe(failure)
+    lateInitialization.reject(new Error('late factory rejection'))
+    await turn()
+    expect(rejections).toEqual([])
+    expect(reads).toBe(0)
+    await scope.dispose()
+    await root.dispose()
+  })
 })
 
-describe('compact async dependency graph — classes and guards', () => {
+it('leaves promises stored in local and inherited development overrides unobserved by aborted preflight', async () => {
+  const failure = new Error('later dependency failed')
+  const value = Promise.resolve(1)
+  let reads = 0
+  Object.defineProperty(value, 'constructor', {get() { reads++; return Promise }})
+  const root = new Development()
+    .registerFactory('scoped', () => value, 'scoped')
+    .registerAsyncFactory('singleton', () => 1, [])
+    .registerFactory('bad', (): number => { throw failure })
+    .registerAsyncFactory('consumer', (_scope, _singleton, _bad) => 1, ['scoped', 'singleton', 'bad'], 'scoped')
+    .override('singleton', 2)
+  const asyncOverride = root.getAsync('singleton')
+  Object.defineProperty(asyncOverride, 'constructor', {get() { reads++; return Promise }})
+  const scope = root.createScope().override('scoped', value)
+
+  for (const consumer of [scope, scope.createScope()]) {
+    await expect(consumer.getAsync('consumer')).rejects.toBe(failure)
+    await expect(consumer.getAsync('consumer')).rejects.toBe(failure)
+  }
+  expect(reads).toBe(0)
+})
+
+describe.each(runtimes)('%s — async class resolution', (_runtime, Container) => {
+  it('resolves optional and rest selections in either mode and propagates that mode', async () => {
+    class Optional {
+      constructor(readonly value = 5, ...rest: number[]) {}
+    }
+    class Consumer {
+      constructor(readonly input: Optional) {}
+    }
+
+    async function resolve(deps: readonly ('ready' | 'async')[]) {
+      const app = new Container()
+        .registerValue('ready', 2)
+        .registerAsyncFactory('async', async () => 3, [])
+        .registerClass('service', Optional, deps, undefined, 'lazy')
+        .registerClass('consumer', Consumer, ['service'])
+
+      const value = app.get('lazy').get()
+      expect(value instanceof Promise).toBe(deps.includes('async'))
+      expect((await app.getAsync('consumer')).input).toBe(await value)
+      return (await value).value
+    }
+
+    await expect(resolve([])).resolves.toBe(5)
+    await expect(resolve(['ready'])).resolves.toBe(2)
+    await expect(resolve(['async', 'ready'])).resolves.toBe(3)
+  })
+
   it('propagates async values through multiple class levels', async () => {
     const db = new Database()
     const c = new Container()
@@ -581,24 +729,6 @@ describe('compact async dependency graph — classes and guards', () => {
     expect(consumer.service).toBe(service)
   })
 
-  it('detects a declared async cycle during synchronous preflight', async () => {
-    const c = new Container() as unknown as {
-      registerAsyncFactory(
-        key: string,
-        factory: (...args: unknown[]) => unknown,
-        deps: string[]
-      ): unknown
-      getAsync(key: string): Promise<unknown>
-    }
-
-    c.registerAsyncFactory('a', (b) => b, ['b'])
-    c.registerAsyncFactory('b', (a) => a, ['a'])
-
-    await expect(c.getAsync('a')).rejects.toThrow(
-      /Circular dependency detected: a -> b -> a/
-    )
-  })
-
   it('shares a pending singleton in a diamond graph without a false cycle', async () => {
     let sharedCalls = 0
     const c = new Container()
@@ -614,47 +744,6 @@ describe('compact async dependency graph — classes and guards', () => {
 
     expect(sharedCalls).toBe(1)
     expect(top.left.shared).toBe(top.right.shared)
-  })
-
-  it('rejects a cold async scoped dependency captured by a cast singleton', async () => {
-    const root = new Container()
-      .registerAsyncFactory('requestDb', async () => new Database(), [], 'scoped')
-    const scope = root.createScope()
-    const unsafe = scope as unknown as {
-      registerAsyncFactory(
-        key: string,
-        factory: (...args: unknown[]) => unknown,
-        deps: string[],
-        kind: 'singleton'
-      ): void
-      getAsync(key: string): Promise<unknown>
-    }
-
-    unsafe.registerAsyncFactory('bad', (db) => db, ['requestDb'], 'singleton')
-
-    await expect(unsafe.getAsync('bad')).rejects.toThrow(
-      /Singleton "bad" cannot depend on scoped "requestDb"/
-    )
-  })
-
-  it('preserves the existing warmed-dependency cache-first lifetime boundary', async () => {
-    const root = new Container()
-      .registerAsyncFactory('requestDb', async () => new Database(), [], 'scoped')
-    const scope = root.createScope()
-    const warmed = await scope.getAsync('requestDb')
-    const unsafe = scope as unknown as {
-      registerAsyncFactory(
-        key: string,
-        factory: (...args: unknown[]) => unknown,
-        deps: string[],
-        kind: 'singleton'
-      ): void
-      getAsync(key: string): Promise<unknown>
-    }
-
-    unsafe.registerAsyncFactory('allowedByCache', (db) => db, ['requestDb'], 'singleton')
-
-    await expect(unsafe.getAsync('allowedByCache')).resolves.toBe(warmed)
   })
 
   it('accepts a synchronous Lazy singleton dependency', async () => {
@@ -751,7 +840,7 @@ describe('compact async dependency graph — classes and guards', () => {
   })
 })
 
-describe('AsyncLazy companions', () => {
+describe.each(runtimes)('%s — AsyncLazy companions', (_runtime, Container) => {
   it('injects a lazy async factory into a synchronous consumer without starting it', async () => {
     class Holder {
       constructor(
@@ -859,109 +948,6 @@ describe('AsyncLazy companions', () => {
     expect(resources.map((resource) => resource.asyncDisposeCalls)).toEqual([0, 0])
   })
 
-  it('retains strict lifetime defense after a cast bypass', () => {
-    class Holder {
-      constructor(
-        public readonly lazy: {get: () => Promise<Database>}
-      ) {}
-    }
-    const c = new Container().registerAsyncFactory(
-      'db',
-      async () => new Database(),
-      [],
-      'transient',
-      'dbLazy'
-    )
-    const unsafe = c as unknown as {
-      registerClass(
-        key: string,
-        Ctor: new (lazy: {get: () => Promise<Database>}) => Holder,
-        deps: string[],
-        kind: 'singleton'
-      ): {get(key: string): Holder}
-    }
-    const registered = unsafe.registerClass('holder', Holder, ['dbLazy'], 'singleton')
-
-    expect(() => registered.get('holder')).toThrow(
-      /Singleton "holder" cannot depend on transient "dbLazy"/
-    )
-  })
-
-  it('keeps the same cast bypass branch-free with fast enabled', async () => {
-    class Holder {
-      constructor(
-        public readonly lazy: {get: () => Promise<Database>}
-      ) {}
-    }
-    const c = new Container({fast: true}).registerAsyncFactory(
-      'db',
-      async () => new Database(),
-      [],
-      'transient',
-      'dbLazy'
-    )
-    const unsafe = c as unknown as {
-      registerClass(
-        key: string,
-        Ctor: new (lazy: {get: () => Promise<Database>}) => Holder,
-        deps: string[],
-        kind: 'singleton'
-      ): {get(key: string): Holder}
-    }
-    const holder = unsafe.registerClass(
-      'holder',
-      Holder,
-      ['dbLazy'],
-      'singleton'
-    ).get('holder')
-
-    await expect(holder.lazy.get()).resolves.toBeInstanceOf(Database)
-  })
-
-  it('observes target overrides before or after wrapper creation', async () => {
-    const beforeMock = new Database(1)
-    let beforeCalls = 0
-    const before = new Container()
-      .registerAsyncFactory('db', async () => {
-        beforeCalls++
-        return new Database(2)
-      }, [], undefined, 'dbLazy')
-      .override('db', beforeMock)
-
-    await expect(before.get('dbLazy').get()).resolves.toBe(beforeMock)
-    expect(beforeCalls).toBe(0)
-
-    const afterMock = new Database(3)
-    let afterCalls = 0
-    const after = new Container().registerAsyncFactory('db', async () => {
-      afterCalls++
-      return new Database(4)
-    }, [], undefined, 'dbLazy')
-    const wrapper = after.get('dbLazy')
-    after.override('db', afterMock)
-
-    await expect(wrapper.get()).resolves.toBe(afterMock)
-    expect(afterCalls).toBe(0)
-  })
-
-  it('leaves an issued wrapper unchanged when its companion key is overridden', async () => {
-    const original = new Database(1)
-    const replacement = new Database(2)
-    const c = new Container().registerAsyncFactory(
-      'db',
-      async () => original,
-      [],
-      undefined,
-      'dbLazy'
-    )
-    const issued = c.get('dbLazy')
-
-    c.override('dbLazy', {get: async () => replacement})
-
-    await expect(issued.get()).resolves.toBe(original)
-    await expect(c.get('dbLazy').get()).resolves.toBe(replacement)
-  })
-
   it('keeps the first child scope captured after a second child is created', async () => {
     let calls = 0
     const root = new Container().registerAsyncFactory(
@@ -983,33 +969,17 @@ describe('AsyncLazy companions', () => {
     expect(await firstWrapper.get()).toBe(first)
   })
 
-  it('returns a rejected Promise after the captured scope is disposed', async () => {
-    const root = new Container().registerAsyncFactory(
-      'db',
-      async () => new Database(),
-      [],
-      'scoped',
-      'dbLazy'
-    )
-    const scope = root.createScope()
-    const wrapper = scope.get('dbLazy')
-    await scope.dispose()
-
-    await expect(wrapper.get()).rejects.toThrow('Container is disposed')
-  })
-
   it('does not start a target when disposed before the first lazy access', async () => {
     let calls = 0
     const c = new Container().registerAsyncFactory('db', async () => {
       calls++
       return new Database()
     }, [], undefined, 'dbLazy')
-    const wrapper = c.get('dbLazy')
+    expect(c.get('dbLazy')).toHaveProperty('get')
 
     await c.dispose()
 
     expect(calls).toBe(0)
-    await expect(wrapper.get()).rejects.toThrow('Container is disposed')
   })
 
   it('waits for initialization started through AsyncLazy during disposal', async () => {
@@ -1053,7 +1023,7 @@ describe('AsyncLazy companions', () => {
   )
 })
 
-describe('compact async dependency graph — PromiseLike reentrancy', () => {
+describe.each(runtimes)('%s — compact async dependency graph — PromiseLike reentrancy', (_runtime, Container) => {
   it.each(['singleton', 'scoped'] as const)(
     'writes the pending %s Promise before reading the result thenable',
     async (kind) => {
@@ -1177,7 +1147,7 @@ describe('compact async dependency graph — PromiseLike reentrancy', () => {
   })
 })
 
-describe('compact async dependency graph — scopes, override, has, and disposal', () => {
+describe.each(runtimes)('%s — async scope resolution and disposal', (_runtime, Container) => {
   it('propagates scope inputs into nested async graphs with isolated scoped values', async () => {
     class RequestContext {
       constructor(public readonly id: string) {}
@@ -1212,31 +1182,6 @@ describe('compact async dependency graph — scopes, override, has, and disposal
     expect(calls).toBe(2)
   })
 
-  it('preserves the runtime marker and external ownership through ready override', async () => {
-    class Holder {
-      constructor(public readonly db: TrackableAsync) {}
-    }
-    const mock = new TrackableAsync()
-    const c = new Container()
-      .registerAsyncFactory('db', async () => mock, [])
-      .override('db', mock)
-      .registerClass('dependent', Holder, ['db'])
-
-    await expect(c.getAsync('dependent')).resolves.toMatchObject({db: mock})
-    await c.dispose()
-
-    expect(mock.asyncDisposeCalls).toBe(0)
-  })
-
-  it('keeps ready scoped override cache-first semantics on root', async () => {
-    const mock = new Database()
-    const root = new Container()
-      .registerAsyncFactory('requestDb', async () => new Database(2), [], 'scoped')
-      .override('requestDb', mock)
-
-    await expect(root.getAsync('requestDb')).resolves.toBe(mock)
-  })
-
   it('has() sees async keys without starting them and forgets them on disposal', async () => {
     let calls = 0
     const c = new Container().registerAsyncFactory('db', async () => {
@@ -1264,7 +1209,6 @@ describe('compact async dependency graph — scopes, override, has, and disposal
     await expect(initialization).resolves.toBe(resource)
     await expect(disposal).resolves.toBeUndefined()
     expect(resource.asyncDisposeCalls).toBe(1)
-    await expect(c.getAsync('resource')).rejects.toThrow('Container is disposed')
   })
 
   it('surfaces the same rejected owned initialization again during disposal', async () => {
@@ -1315,16 +1259,6 @@ describe('compact async dependency graph — scopes, override, has, and disposal
     ])
   })
 
-  it('requires async disposal even after an owned async resource is fulfilled', async () => {
-    const resource = new TrackableAsync()
-    const c = new Container().registerAsyncFactory('resource', async () => resource, [])
-
-    await c.getAsync('resource')
-
-    expect(() => c[Symbol.dispose]()).toThrow(/cached a Promise from an async factory/)
-    expect(resource.asyncDisposeCalls).toBe(0)
-  })
-
   it('supports Symbol.asyncDispose and await using for owned async resources', async () => {
     const explicit = new TrackableAsync()
     const c = new Container()
@@ -1357,7 +1291,26 @@ describe('compact async dependency graph — scopes, override, has, and disposal
     await c.getAsync('aAlias')
     await c.dispose()
 
-    expect(log).toEqual(['A', 'B', 'S'])
+    expect(log).toEqual(['B', 'S', 'A'])
+  })
+
+  it('keeps dependencies alive when the last async service is an alias', async () => {
+    const log: string[] = []
+    const c = new Container()
+      .registerAsyncFactory('dependency', () => new OrderedDisposable('dependency', log), [])
+      .registerAsyncFactory('consumer', (dependency: OrderedDisposable) => ({
+        dependency,
+        dispose: () => { log.push('consumer') }
+      }), ['dependency'])
+      .registerAsyncFactory('alias', (dependency: OrderedDisposable) => dependency, ['dependency'])
+
+    const consumer = c.getAsync('consumer')
+    const alias = c.getAsync('alias')
+    const closing = c.dispose()
+
+    expect((await consumer).dependency).toBe(await alias)
+    await closing
+    expect(log).toEqual(['consumer', 'dependency'])
   })
 
   it('aggregates declarative async teardown failures without skipping resources', async () => {
@@ -1378,6 +1331,210 @@ describe('compact async dependency graph — scopes, override, has, and disposal
       'first failed'
     ])
     expect(ok.asyncDisposeCalls).toBe(1)
+  })
+
+})
+
+describe('development async graph diagnostics and overrides', () => {
+  const Container = Development
+
+  it.each([{invalid: [undefined]}, {invalid: Array(1)}])('rejects invalid positional keys before committing a registration', ({invalid}) => {
+    class Optional {
+      constructor(readonly value = 5) {}
+    }
+    const c = new Container().registerValue('n', 1)
+    expect(() => Reflect.apply(c.registerClass, c, ['service', Optional, invalid, undefined, 'lazy']))
+      .toThrow(/Invalid dependency key at position 0: "undefined"/)
+    expect(() => Reflect.apply(c.registerAsyncFactory, c, ['service', () => 1, invalid, undefined, 'lazy']))
+      .toThrow(/Invalid dependency key at position 0: "undefined"/)
+    expect(c.has('service')).toBe(false)
+    expect(c.has('lazy')).toBe(false)
+    expect(c.registerClass('service', Optional, ['n']).get('service').value).toBe(1)
+  })
+
+  it('detects a declared async cycle during synchronous preflight', async () => {
+    const c = new Container() as unknown as {
+      registerAsyncFactory(
+        key: string,
+        factory: (...args: unknown[]) => unknown,
+        deps: string[]
+      ): unknown
+      getAsync(key: string): Promise<unknown>
+    }
+
+    c.registerAsyncFactory('a', (b) => b, ['b'])
+    c.registerAsyncFactory('b', (a) => a, ['a'])
+
+    await expect(c.getAsync('a')).rejects.toThrow(/"b" was planned as synchronous/)
+    await expect(c.getAsync('b')).rejects.toThrow(
+      /Circular dependency detected: "b" -> "a" -> "b"/
+    )
+  })
+
+  it('rejects a cold async scoped dependency captured by a cast singleton', async () => {
+    const root = new Container()
+      .registerAsyncFactory('requestDb', async () => new Database(), [], 'scoped')
+    const scope = root.createScope()
+    const unsafe = scope as unknown as {
+      registerAsyncFactory(
+        key: string,
+        factory: (...args: unknown[]) => unknown,
+        deps: string[],
+        kind: 'singleton'
+      ): void
+      getAsync(key: string): Promise<unknown>
+    }
+
+    unsafe.registerAsyncFactory('bad', (db) => db, ['requestDb'], 'singleton')
+
+    await expect(unsafe.getAsync('bad')).rejects.toThrow(
+      /Singleton "bad" cannot depend on scoped "requestDb"/
+    )
+  })
+
+  it('rejects a warmed scoped async dependency captured by a cast singleton', async () => {
+    const root = new Container()
+      .registerAsyncFactory('requestDb', async () => new Database(), [], 'scoped')
+    const scope = root.createScope()
+    await scope.getAsync('requestDb')
+    const unsafe = scope as unknown as {
+      registerAsyncFactory(
+        key: string,
+        factory: (...args: unknown[]) => unknown,
+        deps: string[],
+        kind: 'singleton'
+      ): void
+      getAsync(key: string): Promise<unknown>
+    }
+
+    unsafe.registerAsyncFactory('bad', (db) => db, ['requestDb'], 'singleton')
+
+    await expect(unsafe.getAsync('bad')).rejects.toThrow(/cannot depend on scoped "requestDb"/)
+  })
+
+  it('retains strict lifetime defense after a cast bypass', () => {
+    class Holder {
+      constructor(
+        public readonly lazy: {get: () => Promise<Database>}
+      ) {}
+    }
+    const c = new Container().registerAsyncFactory(
+      'db',
+      async () => new Database(),
+      [],
+      'transient',
+      'dbLazy'
+    )
+    const unsafe = c as unknown as {
+      registerClass(
+        key: string,
+        Ctor: new (lazy: {get: () => Promise<Database>}) => Holder,
+        deps: string[],
+        kind: 'singleton'
+      ): {get(key: string): Holder}
+    }
+    const registered = unsafe.registerClass('holder', Holder, ['dbLazy'], 'singleton')
+
+    expect(() => registered.get('holder')).toThrow(
+      /Singleton "holder" cannot depend on lazy companion "dbLazy" for transient "db"/
+    )
+  })
+
+  it('observes target overrides before or after wrapper creation', async () => {
+    const beforeMock = new Database(1)
+    let beforeCalls = 0
+    const before = new Container()
+      .registerAsyncFactory('db', async () => {
+        beforeCalls++
+        return new Database(2)
+      }, [], undefined, 'dbLazy')
+      .override('db', beforeMock)
+
+    await expect(before.get('dbLazy').get()).resolves.toBe(beforeMock)
+    expect(beforeCalls).toBe(0)
+
+    const afterMock = new Database(3)
+    let afterCalls = 0
+    const after = new Container().registerAsyncFactory('db', async () => {
+      afterCalls++
+      return new Database(4)
+    }, [], undefined, 'dbLazy')
+    const wrapper = after.get('dbLazy')
+    after.override('db', afterMock)
+
+    await expect(wrapper.get()).resolves.toBe(afterMock)
+    expect(afterCalls).toBe(0)
+  })
+
+  it('leaves an issued wrapper unchanged when its companion key is overridden', async () => {
+    const original = new Database(1)
+    const replacement = new Database(2)
+    const c = new Container().registerAsyncFactory(
+      'db',
+      async () => original,
+      [],
+      undefined,
+      'dbLazy'
+    )
+    const issued = c.get('dbLazy')
+
+    c.override('dbLazy', {get: async () => replacement})
+
+    await expect(issued.get()).resolves.toBe(original)
+    await expect(c.get('dbLazy').get()).resolves.toBe(replacement)
+  })
+
+  it('rejects an async lazy read after the captured scope is disposed', async () => {
+    const root = new Container().registerAsyncFactory(
+      'db',
+      async () => new Database(),
+      [],
+      'scoped',
+      'dbLazy'
+    )
+    const scope = root.createScope()
+    const wrapper = scope.get('dbLazy')
+    await scope.dispose()
+
+    await expect(wrapper.get()).rejects.toThrow(/Container is disposed/)
+    await root.dispose()
+  })
+
+  it('preserves the runtime marker and external ownership through ready override', async () => {
+    class Holder {
+      constructor(public readonly db: TrackableAsync) {}
+    }
+    const mock = new TrackableAsync()
+    const c = new Container()
+      .registerAsyncFactory('db', async () => mock, [])
+      .override('db', mock)
+      .registerClass('dependent', Holder, ['db'])
+
+    await expect(c.getAsync('dependent')).resolves.toMatchObject({db: mock})
+    await c.dispose()
+
+    expect(mock.asyncDisposeCalls).toBe(0)
+  })
+
+  it('requires a child to override a scoped async registration', async () => {
+    const mock = new Database()
+    const root = new Container()
+      .registerAsyncFactory('requestDb', async () => new Database(2), [], 'scoped')
+    expect(() => root.override('requestDb' as never, mock)).toThrow(/Cannot override scoped/)
+    const child = root.createScope().override('requestDb', mock)
+    const first = child.getAsync('requestDb')
+    expect(child.getAsync('requestDb')).toBe(first)
+    await expect(first).resolves.toBe(mock)
+  })
+
+  it('diagnoses sync disposal even after an owned async resource is fulfilled', async () => {
+    const resource = new TrackableAsync()
+    const c = new Container().registerAsyncFactory('resource', async () => resource, [])
+
+    await c.getAsync('resource')
+
+    expect(() => c[Symbol.dispose]()).toThrow(/cached a Promise from an async factory/)
+    expect(resource.asyncDisposeCalls).toBe(0)
   })
 
   it('rejects registration on a disposed container', async () => {

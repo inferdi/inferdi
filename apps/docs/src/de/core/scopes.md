@@ -1,6 +1,6 @@
 # Scopes und Freigabe
 
-Ein Scope begrenzt die Lebensdauer anfragelokaler Services auf eine Arbeitseinheit. Ein Kind-Scope erbt alle Registrierungen seiner Eltern, hält aber eigene scoped Instanzen im Cache und verantwortet deren Freigabe. Damit bleibt anfragelokaler Zustand getrennt, sofern die Anwendung die Scope-Grenzen korrekt einhält.
+Ein Scope gibt einer Arbeitseinheit einen eigenen Cache für Scoped-Dienste. Er erbt Registrierungen und bereitgestellte Eingaben von Vorfahren. Jeder Scope verwaltet seine gecachten Ressourcen und gibt sie an seiner eigenen Lebenszyklusgrenze frei.
 
 ```ts
 const root = new Container()
@@ -10,13 +10,15 @@ const root = new Container()
 
 async function handle(request: Request) {
   await using scope = root.createScope({ request })
-  return scope.get('handler').run()
+  return await scope.get('handler').run()
 }
 ```
 
 `db` ist ein Root-Singleton. Die Anfrage ist eine anwendungseigene Scope-Eingabe; `handler` wird vom Request-Scope erzeugt und gehört ihm.
 
-`scoped`-Registrierungen sind für Kind-Scopes vorgesehen. Mit `fast: false` (Standard) wirft die Auflösung aus dem Root den Fehler `Scoped "key" cannot be resolved from the root container. Use createScope().` Rufe zuerst `createScope()` auf und löse den Schlüssel über dessen Ergebnis auf. `fast: true` überspringt diese Laufzeitprüfung.
+Löse `scoped`-Dienste im Kind-Scope aus `createScope()` auf. Die Entwicklungslaufzeit meldet Zugriffe am Root mit `SCOPE_REQUIRED`. Eltern- und Zwischen-Scopes können freie Schlüssel registrieren, solange untergeordnete Scopes offen sind.
+
+Die Entwicklungslaufzeit weist Kollisionen mit bestehenden Registrierungen oder bereitgestellten Scope-Eingaben zurück. Das gilt auch für Konflikte durch spätere Registrierungen bei Vorfahren. Die Produktionslaufzeit setzt einen gültigen Graphen voraus.
 
 ## Scope-Eingaben
 
@@ -46,7 +48,7 @@ Wem eine Ressource gehört, hängt von der Registrierungsart ab, nicht allein da
 | `.override()`-Wert | Anwendung oder Test-Fixture |
 | Scope-Eingabe | Code, der den Scope öffnet |
 
-`root.dispose()` gibt bestehende Kind-Scopes nicht automatisch frei. Schließe jeden Scope an seiner eigenen Lebenszyklusgrenze.
+Löse Dienste auf, solange der Scope und alle Vorfahren offen sind. Die Entwicklungslaufzeit meldet Zugriffe über geschlossene Zweige, auch Cache-Treffer. Das Schließen eines Vorfahren schließt keine Nachfahren und bricht keine laufende Initialisierung ab. Schließe Kinder an ihrer eigenen Lebenszyklusgrenze, möglichst vor ihren Vorfahren.
 
 ## Native Ressourcenverwaltung
 
@@ -59,9 +61,11 @@ await using asyncScope = root.createScope()
 
 Nutze `await using` oder `await container.dispose()`, sobald eine eigene Ressource asynchron sein kann.
 
+Die synchrone Freigabe verwendet `Symbol.dispose` und `.dispose()`. Rein asynchrone Methoden erfordern eine asynchrone Freigabe.
+
 ## Freigabeprotokoll
 
-Eigene Instanzen werden in umgekehrter Erzeugungsreihenfolge freigegeben. Der Container prüft nacheinander:
+Bei der asynchronen Freigabe werden eigene Instanzen in umgekehrter Erzeugungsreihenfolge freigegeben. Der Container prüft die Methoden in dieser Reihenfolge.
 
 1. `Symbol.asyncDispose`
 2. `Symbol.dispose`
@@ -69,3 +73,8 @@ Eigene Instanzen werden in umgekehrter Erzeugungsreihenfolge freigegeben. Der Co
 
 Scheitern mehrere Freigaben, sammelt InferDI die Fehler in einem `AggregateError`. Eine fehlerhafte Freigabe verhindert somit nicht, dass weitere Ressourcen geschlossen werden.
 
+Die asynchrone Freigabe beobachtet zuerst alle gecachten Initialisierungen und wartet dann auf ihre Ergebnisse. Ressourcen werden in der umgekehrten Reihenfolge ihrer ersten Aufnahme freigegeben. Aliasse derselben Ressource werden einmal freigegeben.
+
+Starte die Freigabe am Ende des Container-Lebenszyklus. `dispose()` lehnt Aufrufe aus dem synchronen Teil einer gecachten Diensterstellung oder eines Freigabe-Callbacks ab. Die direkte Rückgabe des laufenden Freigabe-Promises führt ebenfalls zu einem Fehler. `[Symbol.dispose]()` wirft während der synchronen Diensterstellung eines offenen Containers. Wartet ein Callback erst nach einer asynchronen Grenze auf die eigene Freigabe, kann ein Deadlock entstehen.
+
+Asynchrone Freigabe ist lokal und idempotent. Gleichzeitige Aufrufe teilen die laufende Promise. Eine freizugebende Ressource darf nur einen Cache-Eigentümer haben. Aliase werden dort genau einmal in umgekehrter Reihenfolge der ersten Erzeugung freigegeben.

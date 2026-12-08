@@ -1,4 +1,5 @@
-import { Container } from '@inferdi/inferdi'
+import { Container as Production } from '@inferdi/inferdi/production'
+import { Container as Development } from '@inferdi/inferdi/development'
 import {
   Logger, Config, Repo, Service, TransientService, ScopedService,
   Wide4, Wide10, Dep0, Dep1, Dep2, Dep3, Dep4, Dep5, Dep6, Dep7, Dep8, Dep9,
@@ -7,8 +8,9 @@ import {
 } from '../fixtures/plain.js'
 import type { ColdGraph, Resolver, ScopeHandle } from './types.js'
 
-function configureRoot(fast: boolean) {
-  return new Container({ fast })
+function configureRoot(development: boolean) {
+  const root: Production = development ? new Development() : new Production()
+  return root
     .registerClass('logger', Logger, [], 'singleton', 'lazyLogger')
     .registerClass('config', Config, [], 'singleton')
     .registerClass('repo', Repo, ['logger', 'config'], 'singleton')
@@ -45,8 +47,8 @@ function configureRoot(fast: boolean) {
     .registerClass('lazyConsumer', LazyConsumer, ['lazyLogger'], 'singleton')
 }
 
-function coldGraph(fast: boolean): ColdGraph {
-  const container = configureRoot(fast)
+function coldGraph(development: boolean): ColdGraph {
+  const container = configureRoot(development)
 
   return {
     resolveService: () => container.get('service'),
@@ -54,8 +56,8 @@ function coldGraph(fast: boolean): ColdGraph {
   }
 }
 
-export function buildRoot(fast = false): Resolver {
-  const root = configureRoot(fast)
+export function buildRoot(development = false): Resolver {
+  const root = configureRoot(development)
 
   return {
     teardown: 'both',
@@ -68,8 +70,8 @@ export function buildRoot(fast = false): Resolver {
     resolveDeep: () => root.get('l9'),
     resolveWide4: () => root.get('wide4'),
     resolveWide10: () => root.get('wide10'),
-    registerGraph: () => coldGraph(fast),
-    createColdGraph: () => coldGraph(fast),
+    registerGraph: () => coldGraph(development),
+    createColdGraph: () => coldGraph(development),
     createScope: (): ScopeHandle => {
       const scope = root.createScope()
 

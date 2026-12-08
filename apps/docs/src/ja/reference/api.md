@@ -7,7 +7,6 @@
 ```ts
 import {
   Container,
-  type ContainerOptions,
   type DependenciesMap,
   type Lazy,
   type AsyncLazy,
@@ -19,13 +18,15 @@ import {
   type ScopeInputMap,
   type Spec,
   type SpecMap,
-  type WithRequirements
+  type WithRequirements,
+  type WithScope,
+  type ModuleContainer
 } from '@inferdi/inferdi'
 ```
 
 ```ts
 class Container<T extends DependenciesMap = Record<never, never>> {
-  constructor(options?: ContainerOptions)
+  constructor()
 
   declareScopeInputs<Inputs>()
   registerClass(key, Ctor, deps, lifetime?, lazyKey?)
@@ -35,13 +36,12 @@ class Container<T extends DependenciesMap = Record<never, never>> {
   registerFactory(key, factory, deps, lifetime, lazyKey)
   registerAsyncFactory(key, factory, deps, lifetime?, lazyKey?)
   registerValue(key, value)
-  override(key, value)
   use(fn)
 
   createScope(inputs?)
   get(syncReadyKey)
   getAsync(readyKey): Promise
-  has(key): key is keyof T
+  has(key: string | symbol): boolean
 
   get disposed(): boolean
   dispose(): Promise<void>
@@ -50,37 +50,13 @@ class Container<T extends DependenciesMap = Record<never, never>> {
 }
 ```
 
-## コンテナオプション
+`new Container()` は空のグラフから始まります。登録メソッドでグラフを構築し、構築済みのコンテナの型には `Container<Graph>` を使います。
 
-コンストラクターは 1 つの省略可能な設定を受け取ります。
+## ランタイムの選択 {#container-options}
 
-| オプション | 型 | デフォルト | 用途 |
-| --- | --- | --- | --- |
-| `fast` | `boolean` | `false` | チェック付きの可変契約と、ランタイムチェックを省く固定グラフ契約を選択する |
+npm では、ローダーが `development` 条件を有効にすると `@inferdi/inferdi` は開発用ランタイムを選びます。それ以外では本番用を選びます。ルートの型宣言はどちらでもアプリケーション API を公開します。JSR のルートは本番用です。
 
-```ts
-const checked = new Container()
-const explicitChecked = new Container({ fast: false })
-const fast = new Container({ fast: true })
-```
-
-デフォルト形式と明示的な `false` は、ランタイムの循環・ライフタイムチェックを
-維持し、ルートからの scoped サービスの解決を拒否し、正確で可変な親チェーンを
-使用します。開発、テスト、ホットリロード、および起動後に変更される可能性がある
-グラフではこの契約を使用してください。
-
-リテラルの `{fast: true}` はすべての TypeScript チェックを維持しますが、ルートの
-scoped ガードを含むランタイムの循環・ライフタイム追跡を無効にします。コンテナ
-ツリーを固定として扱い、scope から registry owner を直接参照し、委譲された
-singleton をローカル scope のキャッシュへ反映します。子 scope は root の設定を
-継承します。
-
-fast ツリーでは、最初の解決または `createScope()` より前にすべての `register*`、
-`.use()`、`.override()` を完了し、起動後のツリーを不変に保ち、祖先より先に子を
-破棄してください。この契約を有効にするのはリテラル値 `true` だけです。それ以外の
-ランタイム値ではチェック付き契約へフォールバックします。この選択が影響する処理と
-トレードオフが有効な場合については[パフォーマンス](../guide/performance#fast-true)を
-参照してください。
+`@inferdi/inferdi/production` と `@inferdi/inferdi/development` でランタイムを明示できます。同じモジュール形式では、`@inferdi/inferdi/testing` と `/development` は同じコンストラクターを提供し、`.override()` を使えます。
 
 ## 登録メソッド
 
@@ -96,9 +72,11 @@ fast ツリーでは、最初の解決または `createScope()` より前にす�
 
 `registerClass` または `registerFactory` に `lazyKey` を渡すと、管理対象の `LazySpec` が追加されます。依存関係から async 状態が伝播したクラスでは、代わりに `AsyncLazySpec` が追加されます。Promise を返す `registerFactory` は同期の `Spec<Promise<T>>` のままで、コンパニオンも `Lazy<Promise<T>>` のままです。グラフに最終サービス型を保持させる場合は `registerAsyncFactory` を使います。
 
+`registerClass`、`registerFactory`、`registerAsyncFactory` は `Lifetime | undefined` を受け付けます。`undefined` の場合は既定の singleton になります。型チェックでは、コンストラクターの公開オーバーロードを末尾から最大 8 個調べます。それより前のシグネチャを使う場合は、そのシグネチャで型付けした変数を経由してコンストラクターを渡してください。
+
 `registerAsyncFactory` は同じライフタイムと省略可能な第 5 引数 `lazyKey` を受け付けます。主登録は最終型を `AsyncSpec` に保持し、コンパニオン型は `AsyncLazySpec<Awaited<ReturnType>, L>` です。依存するクラスはターゲットキーの async 状態を継承しますが、ラッパーの利用側は同期のままです。ターゲットは `getAsync()`、ラッパーは `get()` で解決します。
 
-`registerAsyncFactory` と、依存関係タプルが非同期キーを選ぶ可能性のある `registerClass` では readonly タプルが必要です。InferDI は登録時に非同期位置を一度だけ分類し、タプルへの参照を保持します。インラインリテラルは readonly として推論され、同期専用の `registerClass` は変更可能なタプルも受け付けます。
+`registerAsyncFactory` と、依存関係タプルが非同期キーを選ぶ可能性のある `registerClass` では readonly タプルが必要です。InferDI は登録時に依存キーの順序を記録します。インラインリテラルは readonly として推論され、同期専用の `registerClass` は変更可能なタプルも受け付けます。
 
 依存キー付き `registerFactory` と `registerAsyncFactory` は引数順が同じですが、callback 契約は異なります。前者は `deps` に制限された resolver を受け取り、後者は依存値を位置引数として受け取ります。
 
@@ -107,7 +85,11 @@ registerFactory(key, resolverFactory, deps, lifetime, lazyKey)
 registerAsyncFactory(key, valueFactory, deps, lifetime, lazyKey)
 ```
 
-`override` は scope input ではない既存登録を置き換え、`use` は module builder を適用します。`override` のタイミングガードが確認するのは現在のコンテナのキャッシュだけです。ローカルにキャッシュされた singleton/scoped 値、`registerValue`、2 回目のオーバーライドは検出しますが、transient の解決は記録しません。checked モードでは、子コンテナ経由で解決された祖先所有の singleton も記録しません。一方、fast の子は委譲された singleton をローカルキャッシュへミラーリングするため、ガードが検出します。依存関係グラフを解決する前にオーバーライドを適用してください。
+開発ランタイムは初期化中やキャッシュ済みのサービスの上書きを拒否します。キャッシュ済みの利用側が依存を読み取った場合、依存自体が transient でも拒否されることがあります。上書きを止める記録が残らない読み取りもあります。別の依存が必要なテストには新しいグラフまたはスコープを作成してください。
+
+置換値は、選んだキーのすべての登録候補に割り当てられる必要があります。単一の `Spec<number | string>` はどちらの型も受け付けます。分岐ごとに `Spec<number>` と `Spec<string>` を登録する場合は、具体的なグラフを組み立てる分岐で置換値を選びます。
+
+ユニオン型、広い `string` や `symbol`、または `` `plugin:${string}` `` のようなパターンをキーに渡しても、一度の呼び出しで登録されるのは実際のキー一つです。グラフは衝突チェックのため候補をすべて予約します。型付きの解決、依存関係の宣言、上書き、サービスマップの補助型には確定したキーを使います。主キーと lazy キーは別々に判定します。名前付きモジュールは `Module<Requirements, Provides, PossibleKeys>` で出力候補を宣言できます。
 
 ## スコープ入力と解決
 
@@ -119,12 +101,18 @@ registerAsyncFactory(key, valueFactory, deps, lifetime, lazyKey)
 | `getAsync()` | 準備済みの同期キーと宣言的 async キー |
 | `has()` | 任意の string または symbol。登録の存在だけを証明 |
 
+子スコープの静的なグラフにキーがなくても、`.has()` では祖先の後からの登録を確認できます。
+
+登録時に依存キーとその順序が確定します。後からコンストラクターや非同期ファクトリの元の依存配列を変更しても、解決には影響しません。
+
 `has()` はキーの準備状態や同期性を証明しません。宣言された scope input は型にしか存在せず登録ではないため、`createScope(inputs)` で値を渡した後も `has()` はそれらに `false` を返します。型状態の絞り込みは[スコープ入力](../core/scope-inputs)、Promise の動作は[非同期依存関係](../core/async-dependencies)を参照してください。
 
 ## 名前空間の型
 
 ```ts
 namespace Container {
+  type Scope<Graph>
+  type KeyReservation<K>
   type ReadyKeys<C>
   type SyncReadyKeys<C>
   type Resolve<C>
@@ -153,20 +141,18 @@ type AsyncLazy<T> = { readonly get: () => Promise<T> }
 type Lifetime = 'singleton' | 'scoped' | 'transient'
 type DependenciesMap = Record<
   string | symbol,
-  Spec<unknown, Lifetime>
+  Spec<unknown, Lifetime> | AsyncSpec<unknown, Lifetime>
 >
-
-interface ContainerOptions {
-  readonly fast?: boolean
-}
 
 interface Spec<V, L extends Lifetime = 'singleton'> {
   readonly type: V
   readonly lifetime: L
+  readonly async: false
 }
 
-interface AsyncSpec<V, L extends Lifetime = 'singleton'>
-  extends Spec<V, L> {
+interface AsyncSpec<V, L extends Lifetime = 'singleton'> {
+  readonly type: V
+  readonly lifetime: L
   readonly async: true
 }
 
@@ -183,10 +169,11 @@ interface AsyncLazySpec<V, TargetLifetime extends Lifetime>
 type SpecMap<M, L extends Lifetime = 'singleton'> = {
   [P in keyof M]: Spec<M[P], L>
 }
-
-type Module<TRequirements extends DependenciesMap, TProvides extends DependenciesMap> =
-  (c: Container<TRequirements>) => Container<TRequirements & TProvides>
 ```
+
+名前付きモジュールの契約とテストでの上書きについては、[モジュール](../core/modules)を参照してください。
+
+開発ランタイムは、参照可能な登録や供給済みのスコープ入力との衝突を診断します。祖先への後からの登録も対象です。
 
 `LazySpec` と `AsyncLazySpec` は private な type-only discriminant を持ちます。
 明示的な `Container` / `Module` shape では、この named interface を使ってください。
@@ -194,13 +181,13 @@ discriminant に runtime field はなく、export もされません。
 
 `Spec`、`AsyncSpec`、`LazySpec`、`AsyncLazySpec` は型レベルのグラフエントリーを表します。これらのフィールドが解決済みサービス値に追加されることはありません。
 
-`ScopeInputMap<M>` は必須かつ有限な string/symbol プロパティを scoped input エントリーへ変換します。optional キー、数値キー、`__proto__`、広い index signature、キー集合が異なる union は拒否します。`WithRequirements<S, K>` はグラフエントリーに必要な input keys を付加し、名前付きモジュールの出力で利用できます。正確な conditional type 定義は公開 TypeScript declarations を参照してください。
+`ScopeInputMap<M>` は必須かつ有限な string/symbol プロパティを scoped input エントリーへ変換します。optional キー、数値キー、広い index signature、キー集合が異なる union は拒否します。`WithRequirements<S, K>` はグラフエントリーに必要な input keys を付加し、名前付きモジュールの出力で利用できます。正確な conditional type 定義は公開 TypeScript declarations を参照してください。
 
 ## アダプター API の形
 
 ### HTTP アダプター
 
-Fastify、Hono、Koa、Express、Elysia は以下をエクスポートします。
+Fastify、Hono、Koa、Express、および両方の Elysia アダプターは以下をエクスポートします。
 
 - `inferdiFastify` のような統合関数
 - `skipInferdiDispose`
@@ -208,8 +195,11 @@ Fastify、Hono、Koa、Express、Elysia は以下をエクスポートします�
 - 構造的な `InferdiScope`、`InferdiRoot`、`InferdiScopeOf` ヘルパー
 - フレームワーク固有のオプションおよびコンテキストのヘルパー型
 
+どちらの Elysia アダプターも `inferdiElysia` をエクスポートします。Elysia `^1.4.20` 用の [Elysia 1 アダプター（`@inferdi/elysia`）](../adapters/elysia)は `context.di` にコンテナーを公開します。`2.0.0-rc.7` 用の [Elysia 2 アダプター（`@inferdi/elysia2`）](../adapters/elysia2)は `context.di.scope` に公開し、そのプロパティ用に `InferdiElysiaBinding` 型をエクスポートします。
+
 ### React アダプター
 
-React は `inferdiReact` と、binding、外部 `Provider`、管理対象 `ScopeProvider`、service hooks、グラフ抽出、安定した sync/async キー、スコープのライフサイクルオプション用の型をエクスポートします。コンポーネントスコープは HTTP リクエストではなく React の commit と effect cleanup に従うため、`skipInferdiDispose` はありません。
+- `@inferdi/react` — `inferdiReact`, `InferdiReactBinding`, `InferdiStableSyncKey`, `InferdiStableAsyncKey`。`inferdiReact` が返すバインディングには `Provider`、`useContainer`、`useService`、`useAsyncService`、`useAsyncServices` があります。
+- `@inferdi/react/scopes` — `inferdiReactScope`, `InferdiReactScopeBinding<Scope, Input>`, `InferdiReactScopeOptions<Parent, Scope, Input>`。子バインディングには `ScopeProvider` もあります。
 
 正確な名前とライフサイクルの詳細は、各アダプターのページを参照してください。

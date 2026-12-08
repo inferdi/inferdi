@@ -4,6 +4,7 @@ import path from 'node:path'
 
 const outputRoot = fileURLToPath(new URL('../.vitepress/dist/', import.meta.url))
 const baselinePath = fileURLToPath(new URL('./url-baseline.json', import.meta.url))
+const redirectsPath = new URL('./manifesto-anchor-redirects.json', import.meta.url)
 const writeBaseline = process.argv.includes('--write-baseline')
 
 const walk = async (directory) => {
@@ -70,7 +71,15 @@ if (writeBaseline) {
 }
 
 const baseline = JSON.parse(await readFile(baselinePath, 'utf8'))
+const redirects = JSON.parse(await readFile(redirectsPath, 'utf8'))
 const errors = []
+
+for (const [anchor, destination] of Object.entries(redirects.anchors)) {
+  const [route, target] = destination.split('#')
+  if (!routes[route]?.includes(target)) {
+    errors.push(`${redirects.route}#${anchor}: missing redirect destination ${destination}`)
+  }
+}
 
 for (const [route, anchors] of Object.entries(baseline.routes)) {
   const currentAnchors = routes[route]
@@ -80,7 +89,8 @@ for (const [route, anchors] of Object.entries(baseline.routes)) {
   }
 
   for (const anchor of anchors) {
-    if (!currentAnchors.includes(anchor)) {
+    const redirected = route === redirects.route && Object.hasOwn(redirects.anchors, anchor)
+    if (!currentAnchors.includes(anchor) && !redirected) {
       errors.push(`${route}: missing anchor #${anchor}`)
     }
   }
@@ -91,5 +101,5 @@ if (errors.length > 0) {
   for (const error of errors) console.error(`- ${error}`)
   process.exitCode = 1
 } else {
-  console.log(`URL regression check passed: ${Object.keys(baseline.routes).length} historical routes and anchors preserved`)
+  console.log(`URL regression check passed: ${Object.keys(baseline.routes).length} historical routes and ${Object.keys(redirects.anchors).length} manifesto redirects verified`)
 }

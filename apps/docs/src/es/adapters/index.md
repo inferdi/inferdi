@@ -12,8 +12,9 @@ Ese es todo el trabajo. Los adaptadores son una fina capa de pegamento del ciclo
 | [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4    | `c.var.di`          | no             |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)         | Koa v3     | `ctx.state.di`      | no             |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5  | `req.di`            | no             |
-| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)   | Elysia v1  | `context.di`        | sí             |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19   | React context       | `Provider` externo |
+| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | sí |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | sí |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2.8+   | React context       | `Provider` externo |
 
 React usa el lifecycle del componente en vez del lifecycle de petición descrito abajo. Su `Provider` externo nunca libera el contenedor; su managed `ScopeProvider` crea el scope tras el commit y siempre lo libera. Consulta el [adaptador de React](./react).
 
@@ -21,11 +22,10 @@ React usa el lifecycle del componente en vez del lifecycle de petición descrito
 
 En modo con scope, cada adaptador ejecuta los mismos pasos para cada petición:
 
-1. **Crea** el scope a partir del contenedor raíz (`createScope`, por defecto `root.createScope()`) cuando comienza la petición.
-2. **Expone** el scope en la ubicación nativa del framework. Hono, Koa, Express y Elysia lo exponen antes de la configuración. Fastify expone `request.di` después de que la configuración tenga éxito y solo lo expone de forma temporal durante la limpieza de un fallo de configuración. Los hooks de limpieza ven el slot público, mientras que los manejadores de errores nunca reciben un scope a medio construir.
-3. **Configura** el scope con `setupScope` si hace falta inicialización adicional antes de los handlers. Puede ser asíncrono.
-4. **Atiende** la petición: los handlers de rutas y los manejadores de errores del framework resuelven servicios desde el scope expuesto.
-5. **Libera** el scope en el punto de finalización seguro del framework (`disposeScope`, por defecto `scope.dispose()`), salvo que se haya transferido la propiedad.
+1. **Crea** el scope a partir del contenedor raíz (`createScope`, por defecto `root.createScope()`). Elysia 2 lo crea tras validar la entrada.
+2. **Configura** el scope con `setupScope` si hace falta inicialización adicional antes de los handlers. Puede ser asíncrono. Hono, Koa y Express asignan el campo de contexto antes de `setupScope`. Ambos adaptadores de Elysia exponen el scope tras `setupScope`. Elysia 1 lo ejecuta antes de validar y Elysia 2, después. Fastify asigna `request.di` tras completar la configuración y lo habilita temporalmente para los hooks de limpieza si esta falla.
+3. **Atiende** la petición. Los handlers de ruta usan el scope expuesto. Los manejadores de errores pueden usarlo si el framework se lo proporciona.
+4. **Libera** el scope en el punto de finalización seguro del framework (`disposeScope`, por defecto `scope.dispose()`), salvo que se haya transferido la propiedad.
 
 ### Opciones compartidas
 
@@ -42,16 +42,17 @@ En modo con scope, cada adaptador ejecuta los mismos pasos para cada petición:
 ### Reglas de errores y de propiedad
 
 - **Un fallo de configuración expone solo el error original.** Si `setupScope` lanza una excepción, el adaptador libera el scope a medio construir y vuelve a lanzar ese error. Un fallo de limpieza durante esta operación va a `onDisposeError` (o al sumidero) y nunca se agrega al error expuesto.
-- **Una petición fallida igualmente se libera.** `skipInferdiDispose` suprime la limpieza solo en una respuesta *exitosa*; una ruta de error libera de todos modos. Express es la excepción: su middleware basado en callbacks no puede observar un error de ruta gestionado, por lo que una petición fallida de Express omitida permanece como propiedad de la aplicación.
-- **`autoDispose: false` y `skipInferdiDispose` transfieren la propiedad.** Entonces tu código pasa a ser responsable de liberar el scope en el límite correcto del framework.
+- **Un error de ruta observado anula la omisión.** `autoDispose` sigue aplicándose. Express no ve los errores de ruta ya tratados. En ambas versiones de Elysia, un `onError` anterior que devuelva una respuesta también puede impedir que el adaptador observe el error. En esos casos la omisión sigue vigente.
+- **La aplicación puede hacerse cargo del scope tras el traspaso.** Con `autoDispose: false`, un predicado que devuelve `false` o un `skipInferdiDispose` efectivo, la aplicación libera el scope cuando termina su trabajo. Elysia 2 libera un scope ya creado si detecta una cancelación antes del traspaso, incluso en modo manual.
 - **Los errores de limpieza después de que se produce una respuesta se enrutan al sumidero y se descartan.** La respuesta ya se envió, por lo que un fallo tardío de limpieza nunca podrá corromperla.
 
 ## Diferencias importantes
 
 | Adaptador | Diferencia                                                                                                                                                                                        |
 |-----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Fastify   | Libera en `onResponse`; la limpieza por aborto usa `onRequestAbort`; la liberación de la raíz puede activarse con `disposeRootOnClose`.                                                           |
+| Fastify   | Libera en `onResponse`; la limpieza por aborto usa `reply.raw` `close`; la liberación de la raíz puede activarse con `disposeRootOnClose`.                                                           |
 | Hono      | Libera después de `await next()`; los helpers de streaming pueden devolver antes de que termine el trabajo del stream, por lo que las rutas de streaming a menudo necesitan `skipInferdiDispose`. |
 | Koa       | Espera al `finish` o `close` de la respuesta de Node, por lo que los cuerpos de stream normales no necesitan un skip.                                                                             |
 | Express   | No puede detectar un error de ruta gestionado aguas abajo desde un middleware basado en callbacks; una petición fallida omitida permanece como propiedad de la aplicación.                        |
-| Elysia    | La limpieza está vinculada a `onAfterResponse`; si ese hook nunca se alcanza, el adaptador no puede liberar los recursos retenidos por el scope.                                                  |
+| Elysia 1    | La limpieza está vinculada a `onAfterResponse`; si ese hook nunca se alcanza, el adaptador no puede liberar los recursos retenidos por el scope.                                                  |
+| Elysia 2 | Usa `defer` tras el traspaso. Algunos streams envueltos pueden durar más que el scope, y una desconexión puede adelantar la limpieza a la reanudación del generador. Consulta [streams y liberación manual](./elysia2#streaming). |

@@ -5,14 +5,15 @@
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/koa koa
-pnpm add -D @types/koa
+pnpm add @inferdi/inferdi @inferdi/koa koa@^3
+pnpm add -D @types/koa@^3
 ```
 
 ```ts
 import Koa from 'koa'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
-import { inferdiKoa, type InferdiKoaState } from '@inferdi/koa'
+import { inferdiKoa } from '@inferdi/koa'
 ```
 
 ## Scope de requête
@@ -20,7 +21,7 @@ import { inferdiKoa, type InferdiKoaState } from '@inferdi/koa'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
   ip: string
 }
 
@@ -37,20 +38,11 @@ const root = new Container()
   .registerClass('users', Users, ['request'], 'scoped')
 const openRequestScope = (request: RequestContext) =>
   root.createScope({ request })
-type RequestScope = ReturnType<typeof openRequestScope>
 
-declare module 'koa' {
-  interface DefaultState {
-    di: RequestScope
-  }
-}
-
-const app = new Koa()
-
-app.use(inferdiKoa({
+const app = new Koa().use(inferdiKoa({
   container: root,
   createScope: (_root, ctx) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: ctx.get('x-user-id') || undefined,
     ip: ctx.ip
   })
@@ -64,30 +56,32 @@ app.use(async (ctx) => {
 
 ## Clé d’état personnalisée
 
+Utilise `requestScope` si un middleware amont utilise déjà `di`. Les deux valeurs gardent leur propre type dans le handler.
+
 ```ts
-import type { DefaultState, ParameterizedContext } from 'koa'
-import { type InferdiKoaState } from '@inferdi/koa'
-
-type AppState =
-  & DefaultState
-  & InferdiKoaState<RequestScope, 'container'>
-
-type AppContext = ParameterizedContext<AppState>
-
-app.use(inferdiKoa({
-  container: root,
-  key: 'container',
-  createScope: (_root, ctx) => openRequestScope({
-    requestId: crypto.randomUUID(),
-    userId: ctx.get('x-user-id') || undefined,
-    ip: ctx.ip
+const app = new Koa<{di: string}>()
+  .use(async (ctx, next) => {
+    ctx.state.di = 'upstream'
+    await next()
   })
-}))
-
-app.use(async (ctx: AppContext) => {
-  ctx.body = await ctx.state.container.get('users').profile('42')
-})
+  .use(inferdiKoa({
+    container: root,
+    key: 'requestScope',
+    createScope: (_root, ctx) => openRequestScope({
+      requestId: randomUUID(),
+      userId: ctx.get('x-user-id') || undefined,
+      ip: ctx.ip
+    })
+  }))
+  .use(async (ctx) => {
+    ctx.body = {
+      source: ctx.state.di.toUpperCase(),
+      user: await ctx.state.requestScope.get('users').profile('42')
+    }
+  })
 ```
+
+L’adaptateur vérifie la clé choisie avant de créer le scope puis avant de l’exposer. Il accepte `undefined` ou une valeur munie d’une méthode `dispose()` appelable. Toute autre valeur reste en place et déclenche une erreur qui indique la clé. Si la fabrique a déjà créé un scope, l’adaptateur le libère comme pour un échec d’exposition avant de signaler le conflit. Pour cette libération, utilise l’argument `scope` de `disposeScope`. Le contexte contient toujours la valeur définie en amont.
 
 ## Options
 
@@ -100,6 +94,8 @@ app.use(async (ctx: AppContext) => {
 | `disposeScope` | `scope.dispose()` | Libération personnalisée. |
 | `autoDispose` | `true` | `false`, ou un prédicat renvoyant `false`, transfère la responsabilité à l’application. |
 | `onDisposeError` | `ctx.app.emit('error')` | Destinataire des erreurs de libération. |
+
+`setupScope` peut lire le nouveau scope dans `ctx.state[key]`. Les autres champs de l’état et extensions de contexte gardent leurs types.
 
 ## Streaming
 
@@ -126,7 +122,8 @@ app.use(async (ctx) => {
 })
 ```
 
-Une erreur en aval libère toujours le scope ; les requêtes réussies dont la libération est ignorée passent sous la responsabilité de l’application.
+Une erreur aval observée annule le skip lorsque la libération automatique est active. Avec `autoDispose: false`, le scope appartient à l’application après le transfert.
 
 Un seul appel à `skipInferdiDispose(ctx)` s’applique à toutes les instances du middleware InferDI sur cette requête, même avec des clés d’état différentes. L’application doit libérer chaque scope conservé.
 
+Les hooks de libération qui partagent une clé s’exécutent en série et chacun voit son propre scope jusqu’à sa fin. La valeur précédente est ensuite restaurée. Avec une clé dynamique, vérifiez que le scope existe avant de résoudre un service.

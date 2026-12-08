@@ -2,9 +2,10 @@ import { fileURLToPath } from 'node:url'
 import { defineConfig } from 'vitest/config'
 import swc from 'unplugin-swc'
 
-const inferdiEntry = process.env.BENCH_INFERDI_ARTIFACT === 'production'
-  ? '../packages/inferdi/dist/index.js'
-  : '../packages/inferdi/src/index.ts'
+const artifact = process.env.BENCH_INFERDI_ARTIFACT === 'production'
+const inferdiEntry = (runtime: string) => artifact
+  ? `../packages/inferdi/dist/${runtime}.js`
+  : `../packages/inferdi/src/${runtime}.ts`
 
 export default defineConfig({
   /*
@@ -36,7 +37,8 @@ export default defineConfig({
   },
   resolve: {
     alias: {
-      '@inferdi/inferdi': fileURLToPath(new URL(inferdiEntry, import.meta.url))
+      '@inferdi/inferdi/production': fileURLToPath(new URL(inferdiEntry('production'), import.meta.url)),
+      '@inferdi/inferdi/development': fileURLToPath(new URL(inferdiEntry('development'), import.meta.url))
     }
   }
 })

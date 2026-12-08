@@ -5,10 +5,11 @@
 ## Установка
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono
+pnpm add @inferdi/inferdi @inferdi/hono hono@^4
 ```
 
 ```ts
+import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { Container } from '@inferdi/inferdi'
 import { inferdiHono, type InferdiHonoScopeEnv } from '@inferdi/hono'
@@ -19,7 +20,7 @@ import { inferdiHono, type InferdiHonoScopeEnv } from '@inferdi/hono'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
 }
 
 class Users {
@@ -43,7 +44,7 @@ const app = new Hono<AppEnv>()
 app.use('*', inferdiHono({
   container: root,
   createScope: (_root, c) => openRequestScope(
-    crypto.randomUUID(),
+    randomUUID(),
     c.req.header('x-user-id')
   )
 }))
@@ -57,23 +58,33 @@ app.get('/users/:id', async (c) => {
 
 ## Собственный ключ
 
+Если предыдущий middleware уже использует `di`, выберите для скоупа ключ `requestScope`. В обработчике каждое значение сохраняет свой тип.
+
 ```ts
-type AppEnv = InferdiHonoScopeEnv<RequestScope, 'container'>
+type AppEnv =
+  & {Variables: {di: string}}
+  & InferdiHonoScopeEnv<RequestScope, 'requestScope'>
 
 const app = new Hono<AppEnv>()
-app.use('*', inferdiHono({
-  container: root,
-  key: 'container',
-  createScope: (_root, c) => openRequestScope(
-    crypto.randomUUID(),
-    c.req.header('x-user-id')
-  )
-}))
-
-app.get('/users/:id', async (c) => {
-  return c.json(await c.var.container.get('users').profile(c.req.param('id')))
-})
+  .use(async (c, next) => {
+    c.set('di', 'upstream')
+    await next()
+  })
+  .use(inferdiHono({
+    container: root,
+    key: 'requestScope',
+    createScope: (_root, c) => openRequestScope(
+      randomUUID(),
+      c.req.header('x-user-id')
+    )
+  }))
+  .get('/users/:id', async (c) => c.json({
+    source: c.var.di.toUpperCase(),
+    user: await c.var.requestScope.get('users').profile(c.req.param('id'))
+  }))
 ```
+
+Адаптер проверяет выбранный ключ перед созданием и перед публикацией скоупа. Допустимы `undefined` и значение с методом `dispose()`. При другом значении адаптер сообщает, какой ключ занят, и оставляет его значение на месте. Если фабрика уже создала скоуп, адаптер освобождает его по правилам ошибки публикации и передаёт ошибку коллизии фреймворку. При такой очистке используйте аргумент `scope` в `disposeScope`. В контексте остаётся значение, которое записал предыдущий middleware.
 
 Адаптер не расширяет глобальный тип `ContextVariableMap` в Hono. Поэтому TypeScript может заметить, что middleware не подключено.
 
@@ -88,6 +99,8 @@ app.get('/users/:id', async (c) => {
 | `disposeScope` | `scope.dispose()` | Позволяет задать освобождение ресурсов. |
 | `autoDispose` | `true` | `false` или предикат, вернувший `false`, передаёт владение приложению. |
 | `onDisposeError` | `console.error` | Обработчик ошибок очистки. |
+
+`InferdiHonoOptions<typeof root>` по умолчанию использует Hono `Env` и ключ `di`. В `createScope` контекст ещё содержит исходные переменные. В `setupScope` по `c.var[key]` уже доступен новый скоуп. Выберите другой ключ, если исходное окружение Hono объявляет для этого свойства несовместимый тип.
 
 ## Стриминг
 
@@ -115,4 +128,6 @@ app.get('/events', (c) => {
 })
 ```
 
-`skipInferdiDispose` пропускает очистку только при успешном ответе. При ошибке скоуп всё равно освобождается, если это допускает `autoDispose`.
+Ошибка маршрута, которую видит адаптер, отменяет skip. Настройка `autoDispose` по-прежнему действует. Skip охватывает все экземпляры middleware InferDI в одном контексте Hono. Освобождайте каждый удержанный скоуп на своей границе завершения.
+
+Одиночный литеральный ключ гарантирует наличие скоупа. Для union, широкого `string` или шаблонного ключа проверяйте наличие значения. Для работы на Node.js 16.9 и выше хост должен предоставлять Fetch API. При использовании `@hono/node-server` учитывайте требования этого пакета к Node.js.

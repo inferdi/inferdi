@@ -2,6 +2,26 @@
 
 InferDI 按主版本记录破坏性变更。权威来源仍然是 [`packages/inferdi/MIGRATION.md`](https://github.com/inferdi/inferdi/blob/main/packages/inferdi/MIGRATION.md)，但当前的迁移路径在此处进行了汇总。
 
+## 迁移到 7.0
+
+删除构造器参数和 `ContainerOptions` 的导入。需要 `.override()` 的测试应从 `@inferdi/inferdi/testing` 导入容器。两种运行时均保留实际的父级链，创建子作用域后仍可添加未使用的键。
+
+关于如何验证依赖图和构建产物，参见[开发版与生产版](../guide/runtime-selection)。
+
+在 npm 中，加载器启用 `development` 条件时，`@inferdi/inferdi` 选择开发运行时。其他情况下选择生产运行时。两种情况下，根入口的类型声明均提供应用 API。JSR 的根入口始终使用生产运行时。
+
+将已安装的 `@inferdi/*` 包从 6.1.1 一并升级到 7.0.0。
+
+- `.override()` 会检查替换值是否符合每个候选键对应的服务类型。选择某个服务专用的值之前，请先缩小键的类型。如果封装函数转发的是键值元组的联合类型，请先根据第一个元素缩小元组类型。 [测试与覆盖](../core/testing)
+- 请在 `.use()` 回调之外，对类型完整的依赖图执行测试替换或提供作用域输入。输入键应使用有限的字面量键或唯一的 symbol 键。如果多个分支为同一个键注册了不同类型，请在具体分支中执行替换。
+- 联合键、宽泛键和模板模式会保留所有候选键。如果只是选择实现，请使用固定服务键。如果需要保留有限集合中的键名，请在注册前缩窄类型，并在选中的分支返回读取函数。任意运行时名称可放入应用自己的注册表。命名模块通过 `Module` 的第三个类型参数声明可能注册的键。 [API](./api)
+- `.has()` 返回布尔值。调用 `.get()` 或 `.getAsync()` 之前，请将动态键与已知图键比较。`.use()` 的每个分支都必须注册相同的新键。
+- `new Container()` 从空图开始。用注册方法构建依赖图，用 `Container<Graph>` 描述已经构建好的容器。 每个实际传入的位置依赖都必须是字符串或符号键。关闭 `exactOptionalPropertyTypes` 时，请用不同长度的元组联合表示省略，例如 `readonly [] | readonly ["db"]`。
+- 将 `.use<OutputMap>(fn)` 替换为 `.use(fn)` 或 `.use<typeof fn>(fn)`。显式写法 `.use<Requirements, Provides, PossibleKeys>(fn)` 仍可使用。 通过 `ModuleContainer` 视图注册服务，并同步返回同一个视图。如果回调返回其他对象，开发运行时会报告 `MODULE_RESULT`。已完成的注册会保留。回调只能要求 `ModuleContainer` 上存在的属性。 [模块](../core/modules)
+- `Spec` 现在表示同步依赖图条目。手写同步条目的类型时，请使用 `Spec`，或添加 `readonly async: false`。声明式异步条目继续使用 `AsyncSpec`，可能是同步或异步的键使用 `getAsync()`。
+- 将 `AppDI.createScope()` 改为 `@inferdi/react/scopes` 中的 `inferdiReactScope(AppDI, {createScope: (parent) => parent.createScope()})`。如果原来用 `setupScope` 做异步初始化，请改用 Suspense 下的声明式异步服务。如果必须等初始化完成后才能访问作用域，请在应用代码中创建并准备作用域，再交给 `Provider`，并由应用负责释放。原来的 `disposeScope` 可改用容器的资源释放协议，也可由应用自行管理。可选的 `onDisposeError` 回调必须同步返回 `undefined`。
+- Hono 和 Koa 的 setup 回调可以读取已公开的作用域。如果不兼容的键类型在调用适配器时已知，两个适配器都会报告类型错误。仅在应用上声明的键会在处理请求时检查。使用 `requestScope` 等独立键可以保留上游的 `di`。
+
 ## 迁移到 6.0
 
 本摘要假定从稳定版 `5.0.7` 升级。请将所有已安装的 `@inferdi/*` 包升级到
@@ -11,6 +31,7 @@ InferDI 按主版本记录破坏性变更。权威来源仍然是 [`packages/inf
 - 稳定版 v5 没有带 deps 的 `registerFactory` overload。V6 新增 `registerFactory(key, factory, deps, ...)`；只有使用过预发布形式 `registerFactory(key, deps, factory, ...)` 的用户才需要调整参数顺序。同步工厂伴随项必须显式传入生命周期，包括 `'singleton'`。
 - 将 v5 的 `{strict: false}` 替换为 `{fast: true}`，将 `{strict: true}` 替换为默认值或 `{fast: false}`。boolean 的含义相反。预发布的 `mode` 选项已移除。
 - 具名 `Module<TRequirements, TProvides>` 接受带额外注册的实际图，保留这些项，精确检查要求并拒绝输出冲突。`new Container(parent)` 不再公开，请使用 `createScope()`。
+- 如果显式标注了回调类型，请将参数改为 `ModuleContainer<Requirements>`，或为整个函数标注 `Module<Requirements, Provides>`。
 - 注册现在会拒绝任何可能与已有主键或 lazy 键重叠的键类型。请把宽泛键或联合键收窄到新成员；需要替换时使用 `.override()`。
 - V6 通过 `declareScopeInputs<Inputs>()` 和 `createScope(inputs)` 新增仅存在于类型层的作用域输入。现有无参数作用域保持 v5 的行为。
 - V6 为声明式异步依赖新增 `registerAsyncFactory`、`AsyncSpec` 和 `getAsync()`。返回 Promise 的 `registerFactory` 仍是同步图服务，并继续通过 `get()` 解析。
@@ -200,7 +221,8 @@ v2 还为每个注册方法添加了 string 或 symbol 键，并改进了已释�
 - [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)
 - [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)
 - [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express)
-- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)
+- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) (Elysia `^1.4.20`)
+- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `2.0.0-rc.7`)
 - [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)
 
 升级适配器时，请让适配器软件包与 [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) 保持相同的主版本。
@@ -210,7 +232,7 @@ v2 还为每个注册方法添加了 string 或 symbol 键，并改进了已释�
 1. 阅读所跨越的每个主版本的迁移说明。
 2. 同时升级 [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) 和所有已安装的适配器。
 3. 运行类型测试或 `tsc --noEmit` 以捕获依赖图形态的变化。
-4. 使用默认的 checked 契约运行运行时测试。
+4. 用开发运行时测试生命周期，然后切换到生产运行时验证同一个有效图。
 5. 如果你使用了 `skipInferdiDispose`、`autoDispose: false` 或自定义的 `disposeScope`，请复查请求作用域的所有权。
 
 ## 稳定边界

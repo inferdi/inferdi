@@ -5,6 +5,7 @@ import Fastify, {
 import {describe, expectTypeOf, it} from 'vitest'
 import {Container} from '@inferdi/inferdi'
 import {
+  createInferdiFastifyPlugin,
   inferdiFastify,
   type InferdiFastifyOptions,
   type InferdiRoot,
@@ -67,6 +68,13 @@ describe('@inferdi/fastify types', () => {
     expectTypeOf<InferdiScopeOf<typeof inputRoot>>().toEqualTypeOf<typeof scope>()
     // @ts-expect-error — default adapter scope creation provides no inputs
     scope.getAsync('inputUsers')
+  })
+
+  it('requires a factory when options promise a refined scope', () => {
+    const refined = inputRoot.createScope({requestInput: new RequestContext()})
+    // @ts-expect-error the zero-argument factory does not provision requestInput
+    const options: ScopedOptions<typeof inputRoot, typeof refined> = {container: inputRoot}
+    void options
   })
 
   it('infers a refined scope from the custom createScope hook', () => {
@@ -138,6 +146,18 @@ describe('@inferdi/fastify types', () => {
       }
     }
     void options
+  })
+
+  it('infers custom factory and hooks before registering with Fastify', () => {
+    Fastify().register(createInferdiFastifyPlugin({
+      container: inputRoot,
+      createScope: (receivedRoot) => receivedRoot.createScope({requestInput: new RequestContext()}),
+      setupScope(scope) {
+        expectTypeOf(scope.getAsync('inputUsers')).toEqualTypeOf<Promise<InputUserService>>()
+        // @ts-expect-error declarative async services require getAsync()
+        scope.get('inputUsers')
+      }
+    }))
   })
 
   it('recovers the concrete scope in register hooks via an explicit annotation', () => {

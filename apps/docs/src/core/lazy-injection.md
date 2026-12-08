@@ -72,10 +72,7 @@ Scoped and transient consumers may use lazy companions for any lifetime because 
 
 ## Captured Scope and Disposal
 
-The wrapper captures the container that resolved it. A wrapper obtained from
-one child scope keeps using that scope after you create another child. Calling
-`AsyncLazy.get()` after disposing the captured scope returns a rejected
-Promise.
+A lazy wrapper uses the scope that resolved it, including after another scope opens. Call it while that scope and its ancestors are open. Development diagnoses a closed branch. For `AsyncLazy.get()`, the diagnostic is a rejected Promise.
 
 The owning container disposes resolved singleton and scoped targets. Disposing
 before the first `.get()` has no target to clean up. Disposal waits for a
@@ -84,4 +81,4 @@ stay caller-owned.
 
 ## Circular Dependencies
 
-InferDI detects synchronous cycles, including declarative async dependencies during preflight. `Lazy<singleton>` can defer a synchronous singleton edge. `AsyncLazy` can move an edge past the Promise boundary, where the synchronous cycle detector cannot follow it. If an initialization reaches its own cached pending Promise through `AsyncLazy.get()`, both sides wait forever. Split shared initialization, hoist one side, or remove the cycle. See [Async Dependencies](./async-dependencies) for the async boundary.
+Development detects synchronous cycles during preflight. A lazy dependency can defer a read, and a cycle can still occur if services eventually wait for their own initialization. Development can report observable Promise wait cycles, while indirect waits can remain pending. See [Errors](../reference/errors) for detection limits.

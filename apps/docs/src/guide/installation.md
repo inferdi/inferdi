@@ -2,6 +2,8 @@
 
 InferDI is published to npm and JSR with matching package names and matching versions. Use npm-compatible installs for Node and Bun, or JSR for Deno and runtimes that prefer TypeScript sources.
 
+This guide targets InferDI 7. Use matching 7.x versions of the core and its adapters.
+
 ## Node.js
 
 ```bash
@@ -18,12 +20,14 @@ import { Container } from '@inferdi/inferdi'
 
 ```bash
 bun add @inferdi/inferdi
-bun add jsr:@inferdi/inferdi
+bunx jsr add @inferdi/inferdi
 ```
 
 ```ts
 import { Container } from '@inferdi/inferdi'
 ```
+
+With the npm package, use `bun --conditions=development main.ts` to enable development diagnostics. The JSR install uses production at the root.
 
 ## Deno
 
@@ -41,32 +45,81 @@ You can also import directly:
 import { Container } from 'jsr:@inferdi/inferdi'
 ```
 
+For direct JSR imports in Deno, use `jsr:@inferdi/inferdi/development` for diagnostics, `jsr:@inferdi/inferdi/production` for production, and `jsr:@inferdi/inferdi/testing` for test overrides.
+
 ## Requirements
 
 | Runtime    | Requirement                      |
 |------------|----------------------------------|
 | Node.js    | 16 or newer for the core package |
 | Bun        | 1.0 or newer                     |
-| Deno       | 1.40 or newer                    |
+| Deno | 1.42+ for `deno add` with JSR |
 | TypeScript | 5.2 or newer                     |
+
+Minimum Node.js versions declared by the InferDI packages
+
+| InferDI | Node.js |
+| --- | --- |
+| Core, [React](../adapters/react) | 16+ |
+| [Hono](../adapters/hono) (host supplies Fetch APIs) | 16.9+ |
+| [Koa](../adapters/koa), [Express](../adapters/express) | 18+ |
+| [Fastify](../adapters/fastify), [Elysia 1](../adapters/elysia) (`^1.4.20`) | 20+ |
+| [Elysia 2](../adapters/elysia2) (`2.0.0-rc.7`) | 22.18+ |
 
 On Node versions before native `Symbol.dispose` and `Symbol.asyncDispose`, InferDI installs a symbol polyfill on import so Explicit Resource Management interop still works.
 
 The published declarations reference the explicit-resource-management library themselves. Consumers targeting ES2022 do not need to add `ESNext.Disposable` to their TypeScript `lib` configuration.
 
+See [Development and Production](./runtime-selection) for the application, development and testing entrypoints.
+
 ## Adapter Installs
+
+Each adapter has a dedicated page with its lifecycle rules and type setup.
 
 Install the core package, the adapter package, and the framework peer:
 
+### React
+
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react react
-pnpm add @inferdi/inferdi @inferdi/fastify fastify
-pnpm add @inferdi/inferdi @inferdi/hono hono
-pnpm add @inferdi/inferdi @inferdi/koa koa
-pnpm add -D @types/koa
-pnpm add @inferdi/inferdi @inferdi/express express
-pnpm add -D @types/express
-pnpm add @inferdi/inferdi @inferdi/elysia elysia
+pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
 ```
 
-Each adapter has a dedicated page with its lifecycle rules and type setup.
+### Fastify
+
+```bash
+pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
+```
+
+### Hono
+
+```bash
+pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+```
+
+### Koa
+
+```bash
+pnpm add @inferdi/inferdi @inferdi/koa koa@^3
+pnpm add -D @types/koa@^3
+```
+
+### Express
+
+```bash
+pnpm add @inferdi/inferdi @inferdi/express express@^5
+pnpm add -D @types/express@^5
+```
+
+### Elysia 1
+
+```bash
+pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
+```
+
+### Elysia 2
+
+```bash
+pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+```
+
+For Elysia, run the command for your framework version. The [Elysia 2 guide](../adapters/elysia2) lists the Node HTTP adapter and Bun versions tested with rc.7.

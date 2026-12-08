@@ -2,6 +2,26 @@
 
 InferDI registra los cambios incompatibles por versión major. La fuente de verdad sigue siendo [`packages/inferdi/MIGRATION.md`](https://github.com/inferdi/inferdi/blob/main/packages/inferdi/MIGRATION.md), pero aquí se resume la ruta de migración actual.
 
+## Migración a 7.0
+
+Elimina los argumentos del constructor y las importaciones de `ContainerOptions`. Para usar `.override()` en pruebas, importa el contenedor desde `@inferdi/inferdi/testing`. Ambos runtimes conservan la cadena de padres y admiten añadir claves libres después de crear un hijo.
+
+Consulta [Desarrollo y producción](../guide/runtime-selection) para ver un ejemplo y comprobar la compilación.
+
+En npm, `@inferdi/inferdi` selecciona desarrollo cuando el cargador habilita la condición `development`. En los demás casos selecciona producción. Las declaraciones de la raíz exponen la API de aplicación en ambos casos. La raíz de JSR usa producción.
+
+Actualiza juntos todos los paquetes `@inferdi/*` instalados de 6.1.1 a 7.0.0.
+
+- `.override()` comprueba el valor de reemplazo contra el tipo de servicio de cada clave posible. Estrecha el tipo de la clave antes de elegir un reemplazo específico del servicio. Si una función auxiliar reenvía una unión de tuplas clave-valor, discrimina la tupla por el primer elemento. [Pruebas y overrides](../core/testing)
+- Aplica los overrides de prueba y proporciona entradas de scope en el grafo completamente tipado, fuera de los callbacks de `.use()`. Usa claves literales finitas o de tipo unique symbol. Si las ramas registran tipos distintos para la misma clave, aplica el override en la rama concreta.
+- Al registrar una clave de tipo unión, amplia o con patrón, se reservan todos sus candidatos. Usa una clave fija para elegir una implementación. Para una lista finita de nombres, estrecha el tipo antes de registrar y devuelve una función de lectura desde la rama elegida. Guarda los nombres arbitrarios en un registro de la aplicación. Usa el tercer parámetro de tipo de `Module` para declarar salidas posibles. [API](./api)
+- `.has()` devuelve un booleano. Compara las claves dinámicas con las conocidas antes de usar `.get()` o `.getAsync()`. Todas las ramas de `.use()` deben añadir las mismas claves.
+- `new Container()` empieza con un grafo vacío. Construye el grafo con los métodos de registro y usa `Container<Graph>` para describir un contenedor ya configurado. Cada dependencia posicional presente debe ser una clave string o symbol. Con `exactOptionalPropertyTypes` desactivado, usa una unión de tuplas de distintas longitudes, como `readonly [] | readonly ["db"]`, para representar las omisiones.
+- Sustituye `.use<OutputMap>(fn)` por `.use(fn)` o `.use<typeof fn>(fn)`. La forma explícita `.use<Requirements, Provides, PossibleKeys>(fn)` sigue disponible. Registra a través de la vista `ModuleContainer` y devuelve esa misma vista de forma síncrona. Desarrollo informa de `MODULE_RESULT` si la función devuelve otro objeto. Los registros ya realizados permanecen. La función solo puede exigir propiedades disponibles en `ModuleContainer`. [Módulos](../core/modules)
+- `Spec` representa una entrada síncrona en el grafo. Usa `Spec` o añade `readonly async: false` al declarar a mano una entrada síncrona. Usa `AsyncSpec` para las entradas asíncronas declarativas y `getAsync()` para las claves de modo mixto.
+- Sustituye `AppDI.createScope()` por `inferdiReactScope(AppDI, {createScope: (parent) => parent.createScope()})` de `@inferdi/react/scopes`. Si usabas `setupScope` para inicializar servicios de forma asíncrona, usa servicios asíncronos declarativos con Suspense. Si hace falta preparar el scope antes de que se pueda usar, créalo, prepáralo y libéralo en la aplicación. Pásalo a `Provider` cuando esté listo. Sustituye `disposeScope` por los protocolos de liberación del contenedor o encárgate de la limpieza en la aplicación. El callback opcional `onDisposeError` debe devolver `undefined` de forma síncrona.
+- Los callbacks de setup de Hono y Koa ven el scope recién expuesto. Ambos adaptadores rechazan tipos de clave incompatibles cuando se conocen al invocar el adaptador. Una clave declarada solo en la aplicación se comprueba al procesar la petición. Usa una clave distinta, como `requestScope`, para conservar el `di` anterior.
+
 ## Migración a 6.0
 
 Este resumen presupone una actualización desde la versión estable `5.0.7`.
@@ -12,6 +32,7 @@ requieren `@inferdi/inferdi@^6.0.0`.
 - La versión estable v5 no tenía un overload de `registerFactory` con deps. V6 añade `registerFactory(key, factory, deps, ...)`; solo los usuarios de la forma prerelease `registerFactory(key, deps, factory, ...)` deben reordenar los argumentos. Un acompañante de factoría sync exige un lifetime explícito, incluido `'singleton'`.
 - Sustituye `{strict: false}` de v5 por `{fast: true}`, y `{strict: true}` por el valor predeterminado o `{fast: false}`. La polaridad del booleano se invierte. La opción prerelease `mode` se eliminó.
 - Un `Module<TRequirements, TProvides>` con nombre acepta grafos reales con registros extra, los conserva, comprueba requisitos exactos y rechaza colisiones de outputs. `new Container(parent)` deja de ser público; usa `createScope()`.
+- Si el callback tiene un tipo explícito, cambia el parámetro a `ModuleContainer<Requirements>` o anota la función con `Module<Requirements, Provides>`.
 - El registro rechaza ahora cualquier tipo de clave que pueda solaparse con una clave principal o lazy existente. Acota las claves amplias o union a un miembro nuevo, o usa `.override()` para un reemplazo intencional.
 - V6 añade inputs de scope solo de tipos mediante `declareScopeInputs<Inputs>()` y `createScope(inputs)`. Los scopes existentes sin argumentos conservan el comportamiento de v5.
 - V6 añade `registerAsyncFactory`, `AsyncSpec` y `getAsync()` para dependencias async declarativas. Un `registerFactory` que devuelve una Promise sigue siendo un servicio síncrono del grafo y se resuelve mediante `get()`.
@@ -207,7 +228,8 @@ Todos los paquetes publicados de InferDI comparten la misma versión:
 - [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)
 - [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)
 - [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express)
-- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)
+- [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) (Elysia `^1.4.20`)
+- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `2.0.0-rc.7`)
 - [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)
 
 Al actualizar los adaptadores, mantén el paquete del adaptador y [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) en versiones major coincidentes.
@@ -217,7 +239,7 @@ Al actualizar los adaptadores, mantén el paquete del adaptador y [`@inferdi/inf
 1. Lee las notas de migración de cada versión major que atravieses.
 2. Actualiza [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) y todos los adaptadores instalados juntos.
 3. Ejecuta las pruebas de tipos o `tsc --noEmit` para detectar cambios en la forma del grafo.
-4. Ejecuta las pruebas de runtime con el contrato checked predeterminado.
+4. Prueba el ciclo de vida con el runtime de desarrollo y verifica después el mismo grafo válido en producción.
 5. Revisa la propiedad del scope de petición si usas `skipInferdiDispose`, `autoDispose: false` o un `disposeScope` personalizado.
 
 ## Fronteras estables

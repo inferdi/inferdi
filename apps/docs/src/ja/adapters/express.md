@@ -5,12 +5,13 @@
 ## インストール
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/express express
-pnpm add -D @types/express
+pnpm add @inferdi/inferdi @inferdi/express express@^5
+pnpm add -D @types/express@^5
 ```
 
 ```ts
 import express from 'express'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
 import { inferdiExpress } from '@inferdi/express'
 ```
@@ -20,8 +21,8 @@ import { inferdiExpress } from '@inferdi/express'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
-  ip?: string
+  userId?: string | undefined
+  ip?: string | undefined
 }
 
 class Users {
@@ -52,7 +53,7 @@ const app = express()
 app.use(inferdiExpress({
   container: root,
   createScope: (_root, req) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: req.get('x-user-id') || undefined,
     ip: req.ip
   })
@@ -110,3 +111,5 @@ app.get('/background', (req, res) => {
 他のアダプターとは異なり、Express は処理済みのルートエラーに対して、スキップされたスコープを確実に強制破棄することができません。Express のミドルウェアはコールバックスタイルです。`next()` が戻った後、アダプターは後でエラーハンドラーによって処理されたダウンストリームの例外を観測できません。ルートが `skipInferdiDispose(req)` を呼び出してから失敗した場合、スコープはアプリケーション所有のままになります。自身のエラーパスからそれを破棄するか、スキップとスローし得るルートを組み合わせるのを避けてください。
 
 `skipInferdiDispose(req)` を一度呼ぶと、そのリクエストのすべての InferDI ミドルウェアインスタンスに適用されます。すべてのスコープをアプリケーション側で保持して破棄してください。`req.di` は最後のミドルウェアが設定したスコープを公開します。
+
+セットアップに失敗した場合、以前の `req.di` が復元されます。ルーティング制御に使われる値は、元の値を `cause` に保持した `Error` として渡されます。同じ `req.di` を使うクリーンアップフックは順番に実行され、完了まで自身のスコープを参照できます。

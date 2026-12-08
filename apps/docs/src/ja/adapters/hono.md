@@ -5,10 +5,11 @@
 ## インストール
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono
+pnpm add @inferdi/inferdi @inferdi/hono hono@^4
 ```
 
 ```ts
+import { randomUUID } from 'node:crypto'
 import { Hono } from 'hono'
 import { Container } from '@inferdi/inferdi'
 import { inferdiHono, type InferdiHonoScopeEnv } from '@inferdi/hono'
@@ -19,7 +20,7 @@ import { inferdiHono, type InferdiHonoScopeEnv } from '@inferdi/hono'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
 }
 
 class Users {
@@ -43,7 +44,7 @@ const app = new Hono<AppEnv>()
 app.use('*', inferdiHono({
   container: root,
   createScope: (_root, c) => openRequestScope(
-    crypto.randomUUID(),
+    randomUUID(),
     c.req.header('x-user-id')
   )
 }))
@@ -57,23 +58,33 @@ app.get('/users/:id', async (c) => {
 
 ## カスタムキー
 
+上流のミドルウェアがすでに `di` を使っている場合、スコープには `requestScope` を指定します。ハンドラーでは両方の値がそれぞれの型を保ちます。
+
 ```ts
-type AppEnv = InferdiHonoScopeEnv<RequestScope, 'container'>
+type AppEnv =
+  & {Variables: {di: string}}
+  & InferdiHonoScopeEnv<RequestScope, 'requestScope'>
 
 const app = new Hono<AppEnv>()
-app.use('*', inferdiHono({
-  container: root,
-  key: 'container',
-  createScope: (_root, c) => openRequestScope(
-    crypto.randomUUID(),
-    c.req.header('x-user-id')
-  )
-}))
-
-app.get('/users/:id', async (c) => {
-  return c.json(await c.var.container.get('users').profile(c.req.param('id')))
-})
+  .use(async (c, next) => {
+    c.set('di', 'upstream')
+    await next()
+  })
+  .use(inferdiHono({
+    container: root,
+    key: 'requestScope',
+    createScope: (_root, c) => openRequestScope(
+      randomUUID(),
+      c.req.header('x-user-id')
+    )
+  }))
+  .get('/users/:id', async (c) => c.json({
+    source: c.var.di.toUpperCase(),
+    user: await c.var.requestScope.get('users').profile(c.req.param('id'))
+  }))
 ```
+
+アダプターはスコープの作成前と公開前に選択されたキーを確認します。`undefined` と呼び出し可能な `dispose()` を持つ値を受け入れます。それ以外の値は保持したまま、衝突したキーをエラーで知らせます。ファクトリがスコープを作成済みの場合は、公開失敗時の手順で解放してからエラーを報告します。 この場合、`disposeScope` では引数の `scope` を使います。コンテキストには前段の値が残っています。
 
 このアダプターは Hono の `ContextVariableMap` をグローバルに拡張しないため、ミドルウェアの欠落は TypeScript から引き続き見えます。
 
@@ -88,6 +99,8 @@ app.get('/users/:id', async (c) => {
 | `disposeScope`   | `scope.dispose()`    | カスタムの破棄。                             |
 | `autoDispose`    | `true`               | `false` または `false` を返す述語は所有権を移譲します。 |
 | `onDisposeError` | `console.error`      | クリーンアップ失敗のシンク。                       |
+
+`InferdiHonoOptions<typeof root>` のデフォルトは Hono の `Env` と `di` キーです。`createScope` のコンテキストには上流の変数が残っています。`setupScope` では、新しいスコープを `c.var[key]` から取得できます。上流の Hono 環境で互換性のない型が宣言されている場合は、別のキーを指定してください。
 
 ## ストリーミング
 
@@ -115,4 +128,6 @@ app.get('/events', (c) => {
 })
 ```
 
-`skipInferdiDispose` は成功したレスポンスでのみクリーンアップを抑制します。エラーパスでは、それでも破棄します。
+アダプターが観測したルートエラーでは skip が無効になり、`autoDispose` は引き続き適用されます。skip は同じ Hono コンテキストのすべての InferDI ミドルウェアに適用されます。保持した各スコープは、アプリケーションの完了境界で破棄してください。
+
+単一のリテラルキーではスコープが保証されます。動的キーではスコープの有無を確認してください。Node.js 16.9 以降ではホストが Fetch API を提供する必要があります。`@hono/node-server` を使う場合は、そのパッケージの Node.js 要件にも従ってください。

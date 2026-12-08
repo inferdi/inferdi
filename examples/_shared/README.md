@@ -25,3 +25,9 @@ The same `Database`/`Logger`/`AuditService`/`UserService` graph appears in every
 - **`.override(key, value)`** — replace a key with a mock. Refuses to run after the key has been resolved, so "mock applied too late" fails loudly at the override call instead of in a confused downstream assertion.
 - **`Container.Providers<typeof builder>`** — typed mock-factory fixture; the compiler checks each registered provider while excluding declared scope inputs.
 - **`Container.Resolve<typeof builder>`** — flat `{ key: ServiceType }` view of the registered map, useful for typing test helpers and handler arguments.
+
+`buildTestContainer()` applies the app’s `coreModule` to the explicit
+`@inferdi/inferdi/testing` constructor. `buildTestContainerFromApplication()`
+exercises the constructor used internally by the app. Run that example with
+`NODE_OPTIONS=--conditions=development` and apply the overrides before the
+first resolve.

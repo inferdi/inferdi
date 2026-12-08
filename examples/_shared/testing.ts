@@ -14,11 +14,15 @@
  */
 
 import type { Container } from '@inferdi/inferdi'
+import { Container as Testing } from '@inferdi/inferdi/testing'
 
 import {
+  type AppConfig,
   AuditService,
   buildRootContainer,
   Clock,
+  coreModule,
+  type RequestContext,
   Database,
   Logger,
   type RootContainer,
@@ -32,7 +36,7 @@ import {
  * without weakening the provider type.
  */
 
-const testConfig = { databaseUrl: 'memory://test', logLevel: 'debug' } as const
+const testConfig: AppConfig = { databaseUrl: 'memory://test', logLevel: 'debug' }
 
 class MockLogger extends Logger {
   readonly entries: { level: 'info' | 'error'; message: string; meta: Record<string, unknown> | undefined }[] = []
@@ -110,13 +114,33 @@ export function buildTestContainer(): RootContainer {
   const db = new MockDatabase()
   const clock = new MockClock(new Date('2026-05-15T00:00:00Z'))
 
-  return buildRootContainer()
+  return new Testing()
+    .registerValue('config', testConfig)
+    .declareScopeInputs<{request: RequestContext}>()
+    .use(coreModule)
+    .registerClass('users', UserService, ['request', 'db', 'audit'], 'scoped')
     .override('logger', logger)
     .override('db', db)
     /*
      * 'clock' is a singleton, so this fixed value is shared by test scopes
      */
     .override('clock', clock)
+}
+
+
+/*
+ * Run tests for the application's internal constructor with
+ * NODE_OPTIONS=--conditions=development. Verify the loaded constructor
+ * before typing the fixture. Apply the override before the first resolve.
+ */
+type TestingRoot = RootContainer extends Container<infer Graph> ? Testing<Graph> : never
+
+export function buildTestContainerFromApplication(): RootContainer {
+  const root = buildRootContainer({DATABASE_URL: testConfig.databaseUrl, LOG_LEVEL: testConfig.logLevel})
+  if (root.constructor !== Testing) throw new Error('Run with --conditions=development')
+  const testing = root as TestingRoot
+  testing.override('db', new MockDatabase())
+  return root
 }
 
 /*

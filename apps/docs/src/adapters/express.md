@@ -5,12 +5,13 @@
 ## Install
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/express express
-pnpm add -D @types/express
+pnpm add @inferdi/inferdi @inferdi/express express@^5
+pnpm add -D @types/express@^5
 ```
 
 ```ts
 import express from 'express'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
 import { inferdiExpress } from '@inferdi/express'
 ```
@@ -20,8 +21,8 @@ import { inferdiExpress } from '@inferdi/express'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
-  ip?: string
+  userId?: string | undefined
+  ip?: string | undefined
 }
 
 class Users {
@@ -52,7 +53,7 @@ const app = express()
 app.use(inferdiExpress({
   container: root,
   createScope: (_root, req) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: req.get('x-user-id') || undefined,
     ip: req.ip
   })
@@ -110,3 +111,5 @@ app.get('/background', (req, res) => {
 Unlike the other adapters, Express cannot reliably force-dispose a skipped scope on a handled route error. Express middleware is callback-style; after `next()` returns, the adapter cannot observe a downstream exception that was later handled by an error handler. If a route calls `skipInferdiDispose(req)` and then fails, the scope remains application-owned. Dispose it from your own error path or avoid combining skips with routes that may throw.
 
 A single `skipInferdiDispose(req)` call applies to every InferDI middleware instance on that request. Application code must retain and dispose every scope; `req.di` exposes the scope assigned by the last middleware.
+
+On setup failure, Express restores any previous `req.di`. Failures that Express interprets as routing signals are passed as an `Error` with the original value in `cause`. Cleanup hooks that share `req.di` run serially and each sees its own scope until it settles.

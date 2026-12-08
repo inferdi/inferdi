@@ -12,8 +12,9 @@ Adapters manage request-scope lifecycle. The core package stays zero-dependency 
 | [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4    | `c.var.di`     | no             |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)         | Koa v3     | `ctx.state.di` | no             |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5  | `req.di`       | no             |
-| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia)   | Elysia v1  | `context.di`   | yes            |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19   | React context  | external `Provider` |
+| [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | yes |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | yes |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2.8+   | React context  | external `Provider` |
 
 React uses a component lifecycle rather than the request lifecycle below. Its external `Provider` never disposes its container; its managed `ScopeProvider` creates after commit and always disposes its child scope. See the [React adapter](./react).
 
@@ -21,11 +22,10 @@ React uses a component lifecycle rather than the request lifecycle below. Its ex
 
 In scoped mode every adapter runs the same steps for each request:
 
-1. **Create** the scope from the root container (`createScope`, default `root.createScope()`) when the request begins.
-2. **Expose** it at the framework-native location. Hono, Koa, Express, and Elysia expose it before setup. Fastify exposes `request.di` after setup succeeds and only exposes it temporarily while cleaning up a setup failure. Cleanup hooks still observe the public slot; error handlers never receive a half-built scope.
-3. **Set up** the scope with `setupScope` when additional initialization is needed before handlers run. It may be async.
-4. **Handle** the request: route handlers and the framework's error handlers resolve services from the exposed scope.
-5. **Dispose** the scope at the framework's safe completion point (`disposeScope`, default `scope.dispose()`), unless ownership was transferred.
+1. **Create** the scope from the root container (`createScope`, default `root.createScope()`). Elysia 2 creates it only after input validation succeeds.
+2. **Set up** the scope with `setupScope` when additional initialization is needed before handlers run. It may be async. Hono, Koa, and Express set the context field before `setupScope`. Both Elysia adapters expose the scope after `setupScope`. Elysia 1 runs setup before validation, and Elysia 2 runs it after validation. Fastify sets `request.di` after setup succeeds and makes it available temporarily to cleanup hooks if setup fails.
+3. **Handle** the request. Route handlers use the exposed scope. Error handlers can use it when the framework exposes the scope to them.
+4. **Dispose** the scope at the framework's safe completion point (`disposeScope`, default `scope.dispose()`), unless ownership was transferred.
 
 ### Shared options
 
@@ -42,16 +42,17 @@ In scoped mode every adapter runs the same steps for each request:
 ### Error and ownership rules
 
 - **Setup failure surfaces only the original error.** If `setupScope` throws, the adapter disposes the half-built scope and re-raises that error. A teardown failure during this cleanup goes to `onDisposeError` (or the sink) and is never aggregated into the surfaced error.
-- **A failed request still disposes.** `skipInferdiDispose` suppresses cleanup only on a *successful* response; an error path disposes regardless. Express is the exception — its callback middleware cannot observe a handled route error, so a skipped failed Express request stays application-owned.
-- **`autoDispose: false` and `skipInferdiDispose` transfer ownership.** Your code then owns disposing the scope at the correct framework boundary.
+- **An observed route error overrides skip.** `autoDispose` still applies. Express cannot see handled route errors. In both Elysia versions, an earlier `onError` that returns a response can also prevent the adapter from observing the error. In those cases the skip remains effective.
+- **The application can take ownership after handoff.** With `autoDispose: false`, a predicate returning `false`, or an effective `skipInferdiDispose`, application code disposes the scope at its own completion point. Elysia 2 releases an already-created scope if it observes an abort before handoff, even in manual mode.
 - **Cleanup errors after a response is produced are routed to the sink and swallowed.** The response is already sent, so a late teardown failure can never corrupt it.
 
 ## Important Differences
 
 | Adapter | Difference                                                                                                                                    |
 |---------|-----------------------------------------------------------------------------------------------------------------------------------------------|
-| Fastify | Disposes in `onResponse`; abort cleanup uses `onRequestAbort`; root disposal can be opted into with `disposeRootOnClose`.                     |
+| Fastify | Disposes in `onResponse`; abort cleanup uses `reply.raw` `close`; root disposal can be opted into with `disposeRootOnClose`.                     |
 | Hono    | Disposes after `await next()`; streaming helpers can return before stream work finishes, so streaming routes often need `skipInferdiDispose`. |
 | Koa     | Waits for Node response `finish` or `close`, so normal stream bodies do not need a skip.                                                      |
 | Express | Cannot detect a handled downstream route error from callback middleware; a skipped failed request remains application-owned.                  |
-| Elysia  | Cleanup is bound to `onAfterResponse`; if that hook is never reached, resources held by the scope cannot be released by the adapter.          |
+| Elysia 1  | Cleanup is bound to `onAfterResponse`; if that hook is never reached, resources held by the scope cannot be released by the adapter.          |
+| Elysia 2 | Uses `defer` after handoff. Some response wrappers can outlive cleanup, and a disconnect can release the scope before a suspended generator resumes. See [streaming and manual disposal](./elysia2#streaming). |

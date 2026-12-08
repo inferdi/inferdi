@@ -5,14 +5,15 @@
 ## Install
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/koa koa
-pnpm add -D @types/koa
+pnpm add @inferdi/inferdi @inferdi/koa koa@^3
+pnpm add -D @types/koa@^3
 ```
 
 ```ts
 import Koa from 'koa'
+import { randomUUID } from 'node:crypto'
 import { Container } from '@inferdi/inferdi'
-import { inferdiKoa, type InferdiKoaState } from '@inferdi/koa'
+import { inferdiKoa } from '@inferdi/koa'
 ```
 
 ## Request Scope
@@ -20,7 +21,7 @@ import { inferdiKoa, type InferdiKoaState } from '@inferdi/koa'
 ```ts
 type RequestContext = {
   requestId: string
-  userId?: string
+  userId?: string | undefined
   ip: string
 }
 
@@ -37,20 +38,11 @@ const root = new Container()
   .registerClass('users', Users, ['request'], 'scoped')
 const openRequestScope = (request: RequestContext) =>
   root.createScope({ request })
-type RequestScope = ReturnType<typeof openRequestScope>
 
-declare module 'koa' {
-  interface DefaultState {
-    di: RequestScope
-  }
-}
-
-const app = new Koa()
-
-app.use(inferdiKoa({
+const app = new Koa().use(inferdiKoa({
   container: root,
   createScope: (_root, ctx) => openRequestScope({
-    requestId: crypto.randomUUID(),
+    requestId: randomUUID(),
     userId: ctx.get('x-user-id') || undefined,
     ip: ctx.ip
   })
@@ -64,30 +56,32 @@ app.use(async (ctx) => {
 
 ## Custom State Key
 
+Use `requestScope` when upstream middleware already uses `di`. Both values keep their own types in the handler.
+
 ```ts
-import type { DefaultState, ParameterizedContext } from 'koa'
-import { type InferdiKoaState } from '@inferdi/koa'
-
-type AppState =
-  & DefaultState
-  & InferdiKoaState<RequestScope, 'container'>
-
-type AppContext = ParameterizedContext<AppState>
-
-app.use(inferdiKoa({
-  container: root,
-  key: 'container',
-  createScope: (_root, ctx) => openRequestScope({
-    requestId: crypto.randomUUID(),
-    userId: ctx.get('x-user-id') || undefined,
-    ip: ctx.ip
+const app = new Koa<{di: string}>()
+  .use(async (ctx, next) => {
+    ctx.state.di = 'upstream'
+    await next()
   })
-}))
-
-app.use(async (ctx: AppContext) => {
-  ctx.body = await ctx.state.container.get('users').profile('42')
-})
+  .use(inferdiKoa({
+    container: root,
+    key: 'requestScope',
+    createScope: (_root, ctx) => openRequestScope({
+      requestId: randomUUID(),
+      userId: ctx.get('x-user-id') || undefined,
+      ip: ctx.ip
+    })
+  }))
+  .use(async (ctx) => {
+    ctx.body = {
+      source: ctx.state.di.toUpperCase(),
+      user: await ctx.state.requestScope.get('users').profile('42')
+    }
+  })
 ```
+
+The adapter checks the selected key before creating a scope and again before exposing it. It accepts `undefined` or a value with a callable `dispose()`. Any other value produces a key-specific error and stays in place. If a factory has already created a scope, the adapter disposes it through the exposure-failure path before reporting the collision. For that cleanup, use the `scope` argument to `disposeScope`. The context still holds the upstream value.
 
 ## Options
 
@@ -100,6 +94,8 @@ app.use(async (ctx: AppContext) => {
 | `disposeScope`   | `scope.dispose()`       | Custom disposal.                                      |
 | `autoDispose`    | `true`                  | `false` or predicate `false` transfers ownership.     |
 | `onDisposeError` | `ctx.app.emit('error')` | Cleanup failure sink.                                 |
+
+`setupScope` can read the new scope from `ctx.state[key]`. The other state fields and custom context properties keep their types.
 
 ## Streaming
 
@@ -126,6 +122,8 @@ app.use(async (ctx) => {
 })
 ```
 
-A downstream error always disposes the scope; successful skipped requests become application-owned.
+An observed downstream error overrides skip when automatic disposal is enabled. With `autoDispose: false`, the application owns the scope after handoff.
 
 A single `skipInferdiDispose(ctx)` call applies to every InferDI middleware instance on that request, including instances with different state keys. Application code must dispose every retained scope.
+
+Cleanup hooks that share a key run serially with their own scope visible until they settle. The previously visible value is restored after cleanup. For dynamic keys, check the optional slot before resolving services. Declare the application state with the scope helper when using Koa’s permissive default index type.

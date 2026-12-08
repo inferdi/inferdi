@@ -8,7 +8,7 @@ This workspace compares `@inferdi/inferdi` with five TypeScript DI libraries:
 - [TypeDI](https://www.npmjs.com/package/typedi) v0.10
 - [Typed Inject](https://www.npmjs.com/package/typed-inject) v5
 
-The suite reports `InferDI (default)` and `InferDI (fast)` as separate subjects. Checked mode uses the default runtime contract. Fast mode opts into a fixed graph contract with fewer runtime guards. Both modes use the same registrations and type-level graph.
+New runs measure `InferDI (production)` and `InferDI (development)` with the same registrations. The archived results below use the former checked and fixed-graph runtimes.
 
 ## Install and run
 
@@ -47,7 +47,7 @@ The public command performs these steps:
 
 1. Install benchmark dependencies with `--frozen-lockfile`.
 2. Typecheck the benchmark workspace.
-3. Build `packages/inferdi/dist/index.js`.
+3. Build `packages/inferdi/dist/production.js` and `packages/inferdi/dist/development.js`.
 4. Run the adapter contract suite against that production artifact.
 5. Start one balanced eight-round block, measuring every subject in a fresh Node process with a Latin-square launch order.
 6. Save all round results and environment metadata under `results/`.
