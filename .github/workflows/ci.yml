@@ -98,4 +98,5 @@ jobs:
         with:
           node-version: '24'
 
+      - run: pnpm install --frozen-lockfile
       - run: pnpm dlx jsr@0.14.3 publish --dry-run
