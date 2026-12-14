@@ -1,3 +1,7 @@
+---
+description: "Crée des scopes par requête avec InferDI sur Node.js, Bun, Deno, Cloudflare Workers, Vercel Edge et Supabase. Vois quand libérer les ressources."
+---
+
 # Environnements d’exécution et plateformes edge
 
 Les exemples conservent une racine au niveau du module et créent un scope par requête. Les gestionnaires couvrant toute l’opération peuvent utiliser `await using` ; le streaming et le travail en arrière-plan doivent se terminer avant la libération.

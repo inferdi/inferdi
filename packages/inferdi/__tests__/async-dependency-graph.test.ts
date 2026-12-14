@@ -462,6 +462,97 @@ describe.each(runtimes)('%s — compact async dependency graph — aborted prefl
     await expect(c.dispose()).rejects.toBe(asyncError)
   })
 
+  it.each([1, 2])('observes undelivered sync Promises on failure with %i async positions', async count => {
+    const legacy = deferred<number>()
+    const failure = new Error('async dependency')
+    const external = Promise.resolve(7)
+    let probes = 0
+    Object.defineProperty(external, 'constructor', {get() { probes++; return Promise }})
+    let calls = 0
+    const deps = count === 1
+      ? ['legacy', 'input', 'value', 'fail'] as const
+      : ['legacy', 'input', 'value', 'ok', 'fail'] as const
+    const graph = new Container()
+      .declareScopeInputs<{input: Promise<number>}>()
+      .registerValue('value', external)
+      .registerFactory('legacy', () => legacy.promise, 'transient')
+      .registerAsyncFactory('ok', () => 1, [], 'transient')
+      .registerAsyncFactory('fail', (): number => { throw failure }, [], 'transient')
+      .registerAsyncFactory('consumer', (..._args) => ++calls, deps, 'transient')
+      .createScope({input: external}).createScope()
+
+    const pending = graph.getAsync('consumer')
+    if (count === 1) legacy.reject(new Error('undelivered'))
+    await expect(pending).rejects.toBe(failure)
+    if (count === 2) legacy.reject(new Error('undelivered'))
+    await turn()
+    expect(rejections).toEqual([])
+    expect([calls, probes]).toEqual([0, 0])
+    await graph.dispose()
+  })
+
+  it('observes an undelivered Promise after a queued microtask and preserves the original error', async () => {
+    const order: string[] = []
+    const legacy = Promise.resolve(1)
+    Object.defineProperty(legacy, 'constructor', {get() {
+      order.push('observe')
+      throw new Error('cannot subscribe')
+    }})
+    const error = new Error('failed join')
+    const graph = new Container()
+      .registerFactory('job', () => legacy, 'transient')
+      .registerAsyncFactory('fail', (): number => { throw error }, [])
+      .registerAsyncFactory('consumer', (_job, _fail) => 1, ['job', 'fail'], 'transient')
+
+    await expect(graph.getAsync('fail')).rejects.toBe(error)
+    const pending = graph.getAsync('consumer')
+    queueMicrotask(() => order.push('queued'))
+    await expect(pending).rejects.toBe(error)
+    expect(order).toEqual(['queued', 'observe'])
+    await expect(graph.dispose()).rejects.toBe(error)
+  })
+
+  it('does not resubscribe to joined Promises when a dependency rejects with undefined', async () => {
+    const graph = new Container()
+      .registerFactory('job', () => Promise.resolve(7))
+      .registerAsyncFactory('fail', (): number => { throw undefined }, [])
+      .registerAsyncFactory('other', () => 1, [], 'transient')
+      .registerAsyncFactory('consumer', (_fail, _job, _other) => 0, ['fail', 'job', 'other'], 'transient')
+    const failed = graph.getAsync('fail')
+    await expect(failed).rejects.toBeUndefined()
+    let probes = 0
+    Object.defineProperty(failed, 'constructor', {get() { probes++; return Promise }})
+    const pending = graph.getAsync('consumer')
+    const joined = probes
+    await expect(pending).rejects.toBeUndefined()
+    expect(probes).toBe(joined)
+    await expect(graph.dispose()).rejects.toBeUndefined()
+  })
+
+  it('passes a rejected sync Promise by identity after a successful wait', async () => {
+    const legacy = deferred<number>()
+    const sibling = deferred<number>()
+    const error = new Error('early')
+    const observed = legacy.promise.catch(reason => reason)
+    let probes = 0
+    Object.defineProperty(legacy.promise, 'constructor', {get() { probes++; return Promise }})
+    const graph = new Container()
+      .registerFactory('legacy', () => legacy.promise, 'transient')
+      .registerAsyncFactory('sibling', () => sibling.promise, [])
+      .registerAsyncFactory('consumer', (job, value) => ({job, value}), ['legacy', 'sibling'], 'transient')
+    const pending = graph.getAsync('consumer')
+    legacy.reject(error)
+    await turn()
+    sibling.resolve(2)
+    const result = await pending
+    expect(result.job).toBe(legacy.promise)
+    expect(probes).toBe(0)
+    expect(result.value).toBe(2)
+    await expect(result.job).rejects.toBe(error)
+    await expect(observed).resolves.toBe(error)
+    await graph.dispose()
+  })
+
   it('observes every rejected async sibling while preserving the first error', async () => {
     const firstError = new Error('first dependency failed')
     const secondError = new Error('second dependency failed')
@@ -1082,6 +1173,24 @@ describe.each(runtimes)('%s — compact async dependency graph — PromiseLike r
     expect(calls).toBe(1)
   })
 
+  it('starts fresh async transient preflights during deferred execution, including via lazy', async () => {
+    let calls = 0
+    const nested: Promise<number>[] = []
+    const graph = new Container()
+      .registerFactory('id', () => ++calls, 'transient')
+      .registerAsyncFactory('task', (id): number => {
+        if (id === 1) nested.push(graph.get('lazy').get())
+        if (id === 2) nested.push(graph.getAsync('task'))
+        return id
+      }, ['id'], 'transient', 'lazy')
+    const first = graph.getAsync('task')
+    await expect(first).resolves.toBe(1)
+    await expect(nested[0]).resolves.toBe(2)
+    await expect(nested[1]).resolves.toBe(3)
+    expect(calls).toBe(3)
+    await graph.dispose()
+  })
+
   it('starts a second transient initialization on controlled reentry', async () => {
     let calls = 0
     let reentrant: Promise<{readonly id: number}> | undefined
@@ -1350,6 +1459,47 @@ describe('development async graph diagnostics and overrides', () => {
     expect(c.has('service')).toBe(false)
     expect(c.has('lazy')).toBe(false)
     expect(c.registerClass('service', Optional, ['n']).get('service').value).toBe(1)
+  })
+
+  it('skips overridden sync Promises when a joined dependency fails', async () => {
+    const external = Promise.resolve(7)
+    let probes = 0
+    Object.defineProperty(external, 'constructor', {get() { probes++; return Promise }})
+    const error = new Error('failed join')
+    const root = new Development()
+      .registerFactory('job', () => Promise.resolve(1), 'scoped')
+      .registerAsyncFactory('ready', () => 1, [])
+      .registerAsyncFactory('fail', (): number => { throw error }, [], 'transient')
+      .registerAsyncFactory('consumer', (_ready, _job, _fail) => 1, ['ready', 'job', 'fail'], 'transient')
+      .override('ready', 2)
+    const scope = root.createScope().override('job', external).createScope()
+    await expect(scope.getAsync('consumer')).rejects.toBe(error)
+    expect(probes).toBe(0)
+    await scope.dispose()
+    await root.dispose()
+  })
+
+  it('detects a fresh synchronous preflight cycle from a deferred transient', async () => {
+    let nested = false
+    const graph = new Development()
+      .registerFactory('id', (): number => {
+        if (nested) return graph.get('id')
+        return 1
+      }, 'transient')
+      .registerAsyncFactory('task', (_id): Promise<number> => {
+        nested = true
+        return graph.get('lazy').get()
+      }, ['id'], 'transient', 'lazy')
+    await expect(graph.getAsync('task')).rejects.toThrow(/SYNC_CYCLE/)
+  })
+
+  it('tracks adoption through a nested transient and an AsyncLazy wrapper', async () => {
+    const graph = new Development()
+      .registerAsyncFactory('task', (): Promise<number> => graph.get('lazy').get(), [], 'transient')
+      .registerAsyncFactory('cached', (): Promise<number> => graph.getAsync('task'), [], 'scoped', 'lazy')
+      .createScope()
+    await expect(graph.getAsync('cached')).rejects.toThrow(/PROMISE_WAIT_CYCLE/)
+    await expect(graph.dispose()).rejects.toThrow(/PROMISE_WAIT_CYCLE/)
   })
 
   it('detects a declared async cycle during synchronous preflight', async () => {

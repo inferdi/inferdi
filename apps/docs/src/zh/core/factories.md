@@ -96,6 +96,8 @@ const container = new Container()
 
 此后 `mailer` 的消费者看到的是 `Mailer`，而不是 `SendGridMailer`。
 
+即使工厂忽略参数，InferDI 也始终传入一个解析器。使用类型推断时，带重载的工厂必须有一个能接受该解析器的签名。结果由适用重载的返回类型组成，分析达到上限时可能得到 `unknown`。显式指定服务类型时，TypeScript 可能根据另一个重载接受工厂，例如无参数重载。使用 `resolver => buildMailer(resolver)` 这样的单签名包装函数，让 TypeScript 检查实际调用。
+
 ## 选择 Promise 契约
 
 `registerFactory` 返回的 Promise 本身就是服务值：`.get()` 返回 `Promise<T>`，依赖它的工厂收到同一个 Promise。只有同步依赖图确实需要 Promise 对象时才使用这种形式。

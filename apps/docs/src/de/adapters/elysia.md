@@ -140,3 +140,7 @@ app.get('/events', (context) => {
 Schlägt einer der beiden Setup-Hooks fehl, gibt der Adapter den unfertigen Scope vor der Fehlerbehandlung der Anwendung frei. Das gilt auch bei manueller Freigabe. Im validierten Setup sieht jedes Plugin seinen eigenen Scope, auch bei gleichen Schlüsseln. Literale Schlüssel garantieren den Scope, dynamische Schlüssel machen ihn optional. Vermeide reservierte Elysia-Kontextfelder sowie `phase`, `error`, `__proto__`, `constructor` und `prototype`. Registriere das Plugin vor einem `onError`, das eine Antwort zurückgibt, damit der Adapter Routenfehler erkennen und den Skip übergehen kann.
 
 Für die native Routeninferenz von Elysia ist TypeScript 5.4 oder neuer erforderlich.
+
+In `createScope` und `setupScope` können Routenparameter fehlen und Schema-Standardwerte bereits vorliegen. Grenzen Sie in `setupValidatedScope` die Typen von `body`, `query`, `params` und `headers` ausgehend von `unknown` ein. Das Schema kann ganze Felder ersetzen. AOT kann ungenutzte Parser einschließlich Cookies überspringen. Originalheader liefert `context.request.headers`.
+
+Mit `aot: false` können Elysia 1.4.20 und 1.4.32 `onAfterResponse` ausführen, während ein asynchroner `onError`-Hook wartet. Der Scope kann bei der Fortsetzung schon geschlossen sein. Verwenden Sie AOT oder kopieren Sie benötigte Daten vor `await`.

@@ -1,39 +1,43 @@
 # InferDI 7 container contract
 
-The reference is the working-tree implementation in `src/Container.ts` before
-the runtime split, checked by default. The public declarations, package
-examples and runtime suites define the contract together. The former fast
-option is useful as a performance baseline for fixed graphs.
+This contract reflects the production and development runtimes selected by the
+package’s current exports. The public declarations, examples and test suites
+define their shared behavior. Development diagnoses observable DI violations
+within the boundary described in the [manifesto](../../MANIFESTO.md). Production
+executes a validated graph. The runtimes preserve values, Promise identity, callback order, scope
+visibility and ownership on valid graphs.
 
-| Capability | Public behavior and type guarantee | Reference diagnostics and mode differences |
+| Capability | Public behavior and type guarantee | Development diagnostics |
 | --- | --- | --- |
-| Value registration | A singleton returns the supplied value by identity, including explicit `undefined` and Promise values. The application owns it. A fluent call widens the same object. | Both modes reject visible duplicate keys, including inputs, before changing the graph. |
-| Constructor registration | Positional readonly tuple checked for arity, assignability, lifetime and async state. Zero to seven arguments use direct calls. Deferred arguments retain their registration-time order and keys. | Both modes reject invalid positional keys. Checked resolution detects missing keys, cycles, and lifetime violations. Fast trusts lifetime and cycle invariants. |
-| Closure factory | Called with the resolving container. A singleton uses its registration owner, while scoped and transient services use the requesting scope. Types filter dependencies by lifetime. A Promise return is a synchronous service value. | Checked catches synchronous cycles and cold lifetime violations. Warm reads and arbitrary reads after `await` bypass those checks. |
-| Factory with dependency tuple | The tuple narrows the synchronous resolver and propagates readiness. The callback still reads on demand and receives a read-only object with `get` and `has`. An unused dependency has no creation side effect. | The reference enforces the selected keys in types. Each runtime reader is restricted to read methods. |
-| Declarative async factory and async class | Async positions are classified and snapshotted at registration. Read dependencies left to right synchronously, join async positions concurrently, then invoke user code. Promise-valued synchronous arguments retain identity. Singleton and scoped requests share the exact cached Promise, including rejection. Sync preflight failure commits no consumer cache entry. | Both modes turn synchronous `getAsync` failures into rejections. The reference permits cast-based `get` of an async registration. Checked validates the sync prelude. |
-| Lazy and async lazy | Each read creates a fresh wrapper that captures the requesting scope and defers its target. The target controls mode, lifetime, identity and ownership. Only singleton-target companions are singleton-safe. | Primary and companion keys are checked atomically in both modes. After the captured scope is disposed, the wrapper reports resolution failure. |
-| Singleton, scoped, transient | Singleton cache/ownership belongs to the declaring scope. Scoped values cache per requesting scope, with root-scoped resolution rejected by the checked reference. Transients re-run on every resolve and belong to the caller. | Fast flattens scopes and mirrors delegated singleton hits under a fixed-graph contract. Checked retains the exact chain and supports local singleton registration. |
-| Scope inputs and readiness | Declaration is type-only. Finite required string/symbol keys can be supplied in subsets. Each scope shallow-snapshots its own enumerable inputs, inherits supplied values, preserves explicit undefined and keeps application ownership. Readiness propagates to dependents. `has` reports registrations only. | Both modes reject visible registrations and repeated input provisioning. Checked also detects late ancestor conflicts before cold inherited scoped/transient creation. Runtime cannot recover erased declarations or distinguish an absent input from another missing key. |
-| Modules | Named requirements check value assignability, exact lifetime, async state, managed-lazy state, input identity and readiness. Outputs widen the concrete graph and retain supplied inputs and possible-key reservations. The module and its fluent calls use the same restricted view. Module closure factories receive read-only readers. | Both modes reject a foreign result, hidden duplicate writes and override/input provision via captured containers in the active tree. Requirement types and declared output lists are erased. |
-| Literal, symbol and dynamic keys | Literal and unique symbol keys add known entries. Union, broad and template-pattern keys reserve all candidates for collision checks, but register one actual key. `has(string \| symbol)` returns a boolean with no resolution or readiness claim. | Both modes reject collisions for actual visible keys and stringify symbols in errors. |
-| Scope inheritance and mutation | Children retain local caches and observe late free keys added by parents, including an intermediate scope. Siblings can independently register the same free key. Cached values stay stable across unrelated mutations. | Checked supports these operations. Fast requires registration and overrides before activation and ignores local intermediate registrations when resolving from descendants. |
-| Override | Test-only scope-local replacement keeps original mode and lifetime, including lazy eligibility. The mock is externally owned. Apply before app resolution. | Reference rejects missing keys, disposed containers and existing local cache entries. It allows overrides after a transient or checked delegated singleton resolve. Application declarations remove this operation. |
-| Teardown and errors | Close only local cached factory/class results, deduplicated in first-creation order and disposed LIFO. Await pending initializations together, preserve aliases and error identity, report multiple failures in order, and prefer async symbol, sync symbol, then plain dispose. Concurrent asynchronous teardown shares the in-flight Promise. | Both modes reject disposal during synchronous cached creation and guard reentrant waits. Sync teardown reports cached Promises and Promise-returning plain disposers. Both clear state and detach the parent before invoking user cleanup. Fast additionally requires child-before-ancestor disposal. |
+| Value registration | A singleton returns the supplied value by identity, including explicit `undefined` and Promise values. The application owns it. A fluent call widens the same object. | Rejects visible duplicate keys and conflicts with existing descendant registrations or inputs. |
+| Constructor registration | Positional tuples are checked for arity, assignability, lifetime and async state. For async construction, InferDI snapshots dependency keys at registration. | Validates positional keys and detects observable missing dependencies, cycles and lifetime violations. |
+| Closure factory | Receives one lifetime-filtered, read-only resolver. A singleton uses its registration owner. Scoped and transient services use the requesting scope. A Promise return is a synchronous service value. | Checks observable cycles and lifetime violations, including cached reads through captured containers. |
+| Factory with dependency tuple | The tuple restricts `get()` to selected dependencies and propagates readiness. `has()` remains a registration probe. The factory reads on demand. | Checks selected keys and diagnoses reads outside the declared dependencies. |
+| Declarative async factory and async class | InferDI snapshots dependency keys and classifies async positions at registration. It reads dependencies left to right synchronously, joins async positions concurrently and then invokes user code. Sync Promise arguments retain identity. Singleton and scoped requests share the cached initialization Promise, including rejection. A synchronous preflight failure leaves no consumer cache entry. Both runtimes expose synchronous lookup failures through `getAsync()` as rejections. | Rejects synchronous access to declarative async services. Checks synchronous preflight cycles and wait cycles visible through Promise adoption. Indirect async waits can escape observation. |
+| Lazy and async lazy | Each read creates a wrapper that captures the requesting scope and defers lookup. The target controls mode, lifetime, identity and ownership. Only singleton-target companions are singleton-safe. | Checks primary and companion keys before registration. Diagnoses a lookup through a closed branch. |
+| Singleton, scoped, transient | The registration owner caches and owns singleton results. The requesting scope caches and owns scoped results. Transients run on every resolve and remain caller-owned. Resolve scoped services in a child scope. | Rejects root resolution for scoped services and checks observable lifetime and ownership violations. |
+| Scope inputs and readiness | Declaration is type-only. Finite string and symbol keys can be supplied in subsets. A scope shallow-snapshots its own enumerable inputs, inherits supplied values, preserves explicit `undefined` and keeps application ownership. Readiness propagates to dependents. `has()` reports registrations only. | Rejects invalid input arguments and observable collisions. Erased input declarations limit runtime checks. |
+| Modules | Named requirements check value assignability and exact graph state, including lifetime, mode, input identity, readiness and whether a child scope is required. Fluent calls use the same restricted view. The resulting graph retains its concrete refinements. | Checks that the callback returns the same restricted view and diagnoses output collisions and prohibited writes through captured containers in the active tree. Requirement types and declared output lists are erased. |
+| Literal, symbol and dynamic keys | Literal and unique symbol keys add known entries. Union, broad and template-pattern keys reserve their candidates for collision checks and register a single actual key. `has()` returns a boolean with no resolution or readiness claim. | Checks collisions for actual keys and formats keys in diagnostics. |
+| Scope inheritance and mutation | Existing children see late free-key registrations on ancestors. Siblings can register the same free key independently. Cached values remain stable across unrelated mutations. Closing an ancestor leaves child teardown and already-started initialization available. | Checks ancestor and descendant conflicts and diagnoses new reads through a closed branch, including cache hits. |
+| Override | The development and testing entries allow scope-local replacements with the original lifetime and mode. The replacement remains externally owned. Apply overrides before graph resolution. | Rejects missing registrations, closed branches and overrides blocked by active reads, existing cache entries or observed reads from cached consumers. |
+| Teardown and errors | Each container closes its own cached class and factory results. Clear local state and detach the parent before cleanup. Deduplicate resources by identity and dispose in reverse order of first creation. Asynchronous teardown shares the active Promise, awaits cached initialization, tries async symbol, sync symbol, then plain dispose, and aggregates errors. Both runtimes guard teardown during synchronous cached creation and observable self-teardown. | Reports async resources passed to synchronous teardown. |
 
-A correct graph preserves synchronous `get()`, service and Promise identity,
-user-code ordering, and disposal ownership across runtimes. Production's
-cache hit starts with one `Map.get()`. Its gzip target is 3,325 bytes.
-Development can inspect cached reads. The contract permits diagnostics to
-differ for invalid graphs.
+For inferred `registerFactory` calls, an overloaded factory needs a signature
+compatible with the resolver argument. A single zero-argument callback may
+ignore that argument. Explicit service types use TypeScript assignment
+compatibility, which can accept a different overload. A wrapper with one
+signature lets TypeScript check the actual call. Bounded signature analysis can
+produce `unknown`.
 
-## Verification sequence
+A Promise-valued sync service can reject before a declarative consumer receives
+it, even if the remaining dependencies eventually succeed. Handle early
+rejections at the source. When dependency resolution fails before invoking the
+consumer, InferDI observes undelivered native Promise results from factories
+and classes on a best-effort basis and preserves the original error. Supplied
+values, scope inputs and overrides remain the application's responsibility.
 
-- Capture reference test and size results. Run a shared acceptance matrix against
-  the reference and both candidates while the package root still loads the reference.
-- Compare scope lookup, registration, async invocation, and constructor variants
-  on mutable and fixed graphs. Reject stale cache results before timing candidates.
-- Exercise development diagnostics and nearest permitted cases. Check both public
-  entry point types, source exports, emitted ESM/CJS declarations and production isolation.
-- Switch the package root only after the release checks pass. Keep runtime
-  conditions, adapters, examples, docs and the package test matrix in sync.
+Production's local cache hit starts with one `Map.get()`. Its gzip target is
+3,325 bytes. The shared runtime suites exercise both explicit entries. The
+package checks verify entry selection, ESM and CJS declarations and production
+isolation.

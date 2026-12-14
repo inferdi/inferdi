@@ -158,6 +158,8 @@ const monitor = await legacy.getAsync('monitor')
 
 Au premier niveau, `getAsync('dbPromise')` suit la sémantique JavaScript de `await` et fournit une `Database`.
 
+Une promesse utilisée comme valeur synchrone peut être rejetée pendant que le consommateur déclaratif attend encore ses dépendances asynchrones, même si elles aboutissent ensuite. Traite le rejet précoce à la création de la promesse. Si la résolution échoue avant l’appel du consommateur, InferDI essaie d’observer le rejet des promesses natives produites par des classes et des fabriques que le consommateur ne reçoit pas. Cette tentative peut arriver trop tard. Les promesses fournies comme valeurs, entrées de scope ou remplacements restent à la charge de l’appelant.
+
 ## Limites dynamiques
 
 - Si une position optionnelle, un reste variadique ou une union de tuples permet des chemins synchrones et asynchrones, résous la classe avec `getAsync()`. Son compagnon a le type `Lazy<Class> | AsyncLazy<Class>`. La classe est toujours asynchrone si chaque variante du tuple possède une position requise qui sélectionne toujours une clé asynchrone.
@@ -166,7 +168,7 @@ Au premier niveau, `getAsync('dbPromise')` suit la sémantique JavaScript de `aw
 - Les cycles déclaratifs et violations de durée de vie à froid échouent pendant la vérification synchrone préalable. Les appels via un conteneur capturé après une frontière de promesse créent des relations dynamiques hors de cette analyse.
 - `AsyncLazy<T>` diffère la résolution sans ajouter de nouvelle tentative, d’annulation ni de rollback.
 - Une initialisation transient asynchrone déjà lancée peut continuer sans moyen de libération si une dépendance ultérieure échoue pendant la vérification préalable.
-- Un cycle dynamique via `AsyncLazy.get()` après une frontière de promesse peut attendre sa propre promesse en cache. Le détecteur synchrone ne peut pas signaler ce blocage.
+- Development détecte les cycles d’attente observables lors de l’adoption d’une promesse, y compris via `AsyncLazy.get()`. Une attente indirecte dans une continuation asynchrone arbitraire peut encore provoquer un blocage.
 
 Voir [Fabriques](./factories) pour la construction synchrone et [Scopes et libération](./scopes) pour la responsabilité des ressources.
 

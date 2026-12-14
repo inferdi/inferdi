@@ -158,6 +158,8 @@ const monitor = await legacy.getAsync('monitor')
 
 En el nivel superior, `getAsync('dbPromise')` sigue la semántica await de JavaScript y resuelve a `Database`.
 
+Una Promise que sea un valor síncrono puede rechazarse mientras un consumidor declarativo aún espera a sus dependencias asíncronas, incluso si estas terminan con éxito. Gestiona el rechazo temprano donde creas la Promise. Si la resolución falla antes de invocar al consumidor, InferDI intenta observar los rechazos de las Promises nativas producidas por clases y factorías que no llegan al consumidor. Ese intento puede llegar tarde para un rechazo temprano. Las Promises suministradas como valores, entradas de scope o reemplazos siguen siendo responsabilidad del llamador.
+
 ## Límites dinámicos
 
 - Si una posición opcional, un parámetro rest o una unión de tuplas permite tanto la ruta síncrona como la asíncrona, resuelve la clase con `getAsync()`. Su acompañante tiene el tipo `Lazy<Class> | AsyncLazy<Class>`. La clase es siempre asíncrona si cada variante de la tupla tiene una posición obligatoria que siempre selecciona una clave asíncrona.
@@ -167,7 +169,7 @@ En el nivel superior, `getAsync('dbPromise')` sigue la semántica await de JavaS
 - `AsyncLazy<T>` difiere la resolución; no añade reintentos, cancelación ni rollback.
 - Si una dependencia posterior falla durante el preflight, las inicializaciones anteriores conservan su caché y propiedad. Un transient async ya iniciado puede continuar sin un teardown handle.
 - Una clase async con `lazyKey` produce `AsyncLazy<Class>`; una clase mixed sync/async produce `Lazy<Class> | AsyncLazy<Class>`.
-- Un ciclo dinámico mediante `AsyncLazy.get()` tras un límite Promise puede esperar su propia Promise pendiente en caché sin error de runtime.
+- Development detecta los ciclos de espera observables mediante la adopción de Promises, incluidos los que pasan por `AsyncLazy.get()`. Una espera indirecta a través de una continuación asíncrona arbitraria aún puede bloquearse.
 
 Consulta [Factorías](./factories) para la construcción síncrona y [Scopes y liberación de recursos](./scopes) para el modelo de propiedad.
 

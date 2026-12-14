@@ -1,3 +1,7 @@
+---
+description: "Compara scopes de inyección de dependencias en React, React Native, Vue y Svelte. Los ejemplos muestran cómo crear, compartir y liberar cada scope."
+---
+
 # Frameworks de frontend
 
 Los ejemplos de frontend crean scopes en los límites de página, ruta, pantalla o funcionalidad. Mantienen sus propios constructores pequeños en lugar de importar el módulo compartido del lado del servidor.

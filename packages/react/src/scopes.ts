@@ -73,6 +73,7 @@ interface OwnerRecord {
   readonly children: Set<ChildOwner>
 }
 
+// Structural copies keep the original context reader, even when the binding object changes.
 const ownersByBinding = new WeakMap<object, WeakMap<object, OwnerRecord>>()
 const ownedScopes = new WeakSet<object>()
 
@@ -114,7 +115,7 @@ export function inferdiReactScope<
 ): InferdiReactScopeBinding<Scope, Input> {
   const childBinding = inferdiReact<Scope>()
   const owners = new WeakMap<object, OwnerRecord>()
-  const parentOwners = ownersByBinding.get(parentBinding)
+  const parentOwners = ownersByBinding.get(parentBinding.useContainer)
 
   function ScopeProvider({scopeKey, input, fallback, children}: ScopeProviderProps<Input>) {
     const parent = parentBinding.useContainer()
@@ -233,6 +234,6 @@ export function inferdiReactScope<
   }
 
   const binding: InferdiReactScopeBinding<Scope, Input> = {...childBinding, ScopeProvider}
-  ownersByBinding.set(binding, owners)
+  ownersByBinding.set(binding.useContainer, owners)
   return binding
 }

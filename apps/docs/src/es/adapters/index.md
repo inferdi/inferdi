@@ -20,12 +20,16 @@ React usa el lifecycle del componente en vez del lifecycle de petición descrito
 
 ## Contrato común del ciclo de vida
 
-En modo con scope, cada adaptador ejecuta los mismos pasos para cada petición:
+En modo con scope, una petición suele pasar por cuatro etapas.
 
 1. **Crea** el scope a partir del contenedor raíz (`createScope`, por defecto `root.createScope()`). Elysia 2 lo crea tras validar la entrada.
 2. **Configura** el scope con `setupScope` si hace falta inicialización adicional antes de los handlers. Puede ser asíncrono. Hono, Koa y Express asignan el campo de contexto antes de `setupScope`. Ambos adaptadores de Elysia exponen el scope tras `setupScope`. Elysia 1 lo ejecuta antes de validar y Elysia 2, después. Fastify asigna `request.di` tras completar la configuración y lo habilita temporalmente para los hooks de limpieza si esta falla.
 3. **Atiende** la petición. Los handlers de ruta usan el scope expuesto. Los manejadores de errores pueden usarlo si el framework se lo proporciona.
 4. **Libera** el scope en el punto de finalización seguro del framework (`disposeScope`, por defecto `scope.dispose()`), salvo que se haya transferido la propiedad.
+
+El tipo predeterminado corresponde a `root.createScope()` sin entradas. Si un contenedor estructural tiene sobrecargas ambiguas, usa `createScope: root => root.createScope()` o pasa las entradas en esa función. En opciones con nombre, `key` es obligatorio si su tipo excluye `di`. Envuelve una fábrica sobrecargada en una llamada como `createScope: (root, ctx) => open(root, ctx)` antes de anotar las opciones. La anotación puede ocultar las sobrecargas.
+
+Si la configuración necesita entradas que aporta la fábrica, declara `createScope` como obligatorio en las opciones. Una fábrica opcional permite llamar a `root.createScope()` sin esas entradas.
 
 ### Opciones compartidas
 
@@ -50,7 +54,7 @@ En modo con scope, cada adaptador ejecuta los mismos pasos para cada petición:
 
 | Adaptador | Diferencia                                                                                                                                                                                        |
 |-----------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| Fastify   | Libera en `onResponse`; la limpieza por aborto usa `reply.raw` `close`; la liberación de la raíz puede activarse con `disposeRootOnClose`.                                                           |
+| Fastify | Tras el envío, la limpieza automática requiere que la cadena llegue al [hook `onResponse` de InferDI](./fastify#response-hook-errors). Una interrupción también puede bloquear el cierre si se activa la liberación de la raíz. |
 | Hono      | Libera después de `await next()`; los helpers de streaming pueden devolver antes de que termine el trabajo del stream, por lo que las rutas de streaming a menudo necesitan `skipInferdiDispose`. |
 | Koa       | Espera al `finish` o `close` de la respuesta de Node, por lo que los cuerpos de stream normales no necesitan un skip.                                                                             |
 | Express   | No puede detectar un error de ruta gestionado aguas abajo desde un middleware basado en callbacks; una petición fallida omitida permanece como propiedad de la aplicación.                        |

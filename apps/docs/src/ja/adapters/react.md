@@ -68,6 +68,8 @@ React `Activity` で非表示にすると Effects が切断され、React がコ
 
 Managed Effects はサーバーでは動きません。`ScopeProvider` はサーバーと最初の hydration render で fallback のみを出力し、client commit 後に scope を作ります。
 
+バインディングの浅いコピーは同じ `useContainer` 関数と解放順序を維持します。管理対象の子スコープは親より先に解放を完了します。外部の `Provider` では呼び出し側が管理します。
+
 ## エラー
 
 ファクトリのエラーは最も近い Error Boundary に届きます。解放エラーは同期の `onDisposeError` または `console.error` で扱います。非同期レポートはハンドラー内で `void reportCleanupError(error)` を呼び出します。

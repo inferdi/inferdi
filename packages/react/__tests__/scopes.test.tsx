@@ -1,4 +1,4 @@
-import {Activity, StrictMode, act, memo, startTransition, useEffect, useLayoutEffect} from 'react'
+import {Activity, StrictMode, Suspense, act, memo, startTransition, useEffect, useLayoutEffect} from 'react'
 import {describe, expect, it, vi} from 'vitest'
 import {Container as ProductionContainer} from '@inferdi/inferdi/production'
 import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
@@ -242,7 +242,7 @@ describe.each([
     ])
   })
 
-  it('disposes managed descendants before their ancestor', async () => {
+  it.each([false, true])('disposes managed descendants before their ancestor (copied binding %s)', async copy => {
     const rootContainer = new Container()
     const RootDI = inferdiReact<typeof rootContainer>()
     const events: string[] = []
@@ -255,7 +255,7 @@ describe.each([
         })
       }
     })
-    const ChildScopeDI = inferdiReactScope(ParentScopeDI, {
+    const ChildScopeDI = inferdiReactScope(copy ? {...ParentScopeDI} : ParentScopeDI, {
       createScope: (owner) => {
         events.push('create:child')
         return withDisposal(owner.createScope(), async () => {
@@ -285,6 +285,76 @@ describe.each([
       'dispose:child',
       'dispose:parent'
     ])
+  })
+
+  it('waits for a suspended descendant of a copied binding while leaving external providers open', async () => {
+    const parent = new Container()
+    const Parent = inferdiReact<typeof parent>()
+    const events: string[] = []
+    const gate = deferred()
+    const Branch = inferdiReactScope(Parent, {
+      createScope: owner => withDisposal(owner.createScope(), () => { events.push('branch') })
+    })
+    const Leaf = inferdiReactScope({...Branch}, {
+      createScope: owner => owner.createScope().registerAsyncFactory('resource', async () => {
+        events.push('start')
+        await gate.promise
+        return {dispose() { events.push('resource') }}
+      }, [], 'scoped')
+    })
+    function Read() {
+      Leaf.useAsyncService('resource')
+      return null
+    }
+    const {root, host} = mount()
+    await act(async () => root.render(
+      <Parent.Provider container={parent}>
+        <Branch.ScopeProvider>
+          <Leaf.ScopeProvider>
+            <Suspense fallback="pending"><Read /></Suspense>
+          </Leaf.ScopeProvider>
+        </Branch.ScopeProvider>
+      </Parent.Provider>
+    ))
+    expect(host.textContent).toBe('pending')
+    await act(async () => root.unmount())
+    mounted.pop()
+    expect(events).toEqual(['start'])
+    await act(async () => gate.resolve())
+    expect(events).toEqual(['start', 'resource', 'branch'])
+    expect(parent.disposed).toBe(false)
+    await parent.dispose()
+  })
+
+  it('keeps independent bindings separate when an external Provider receives the same container', async () => {
+    const parent = new Container()
+    const Parent = inferdiReact<typeof parent>()
+    const owned = parent.createScope()
+    const Branch = inferdiReactScope(Parent, {createScope: () => owned})
+    const Independent = inferdiReact<typeof owned>()
+    const gate = deferred()
+    const Leaf = inferdiReactScope({...Independent}, {
+      createScope: owner => withDisposal(owner.createScope(), () => gate.promise)
+    })
+    expect(Independent.useContainer).not.toBe(Branch.useContainer)
+    const {root, host} = mount()
+    const render = (show: boolean) => (
+      <Parent.Provider container={parent}>
+        {show && <Branch.ScopeProvider><span>branch</span></Branch.ScopeProvider>}
+        <Independent.Provider container={owned}>
+          <Leaf.ScopeProvider><span>leaf</span></Leaf.ScopeProvider>
+        </Independent.Provider>
+      </Parent.Provider>
+    )
+    await act(async () => root.render(render(true)))
+    expect(host.textContent).toBe('branchleaf')
+    await act(async () => root.render(render(false)))
+    expect(owned.disposed).toBe(true)
+    expect(host.textContent).toBe('leaf')
+    await act(async () => root.unmount())
+    mounted.pop()
+    await act(async () => gate.resolve())
+    await parent.dispose()
   })
 
   it('starts independent sibling providers concurrently', async () => {
@@ -571,10 +641,11 @@ describe.each([
       return <span>{id}</span>
     })
     const {host, root} = mount()
+    const subtree = <ChildDI.ScopeProvider fallback="loading"><Consumer /></ChildDI.ScopeProvider>
     const render = (mode: 'visible' | 'hidden') => (
       <ParentDI.Provider container={parent}>
         <Activity mode={mode}>
-          <ChildDI.ScopeProvider fallback="loading"><Consumer /></ChildDI.ScopeProvider>
+          {subtree}
         </Activity>
       </ParentDI.Provider>
     )
@@ -585,6 +656,8 @@ describe.each([
     await act(async () => root.render(render('visible')))
     expect(events).not.toContain('create:2')
     expect(events).not.toContain('render:2')
+    expect(host.textContent).toBe('loading')
+    expect(events.filter(value => value === 'connect:1')).toHaveLength(1)
 
     await act(async () => disposal.resolve())
     expect(host.textContent).toBe('2')

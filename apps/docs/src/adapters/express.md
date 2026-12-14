@@ -113,3 +113,5 @@ Unlike the other adapters, Express cannot reliably force-dispose a skipped scope
 A single `skipInferdiDispose(req)` call applies to every InferDI middleware instance on that request. Application code must retain and dispose every scope; `req.di` exposes the scope assigned by the last middleware.
 
 On setup failure, Express restores any previous `req.di`. Failures that Express interprets as routing signals are passed as an `Error` with the original value in `cause`. Cleanup hooks that share `req.di` run serially and each sees its own scope until it settles.
+
+Synchronous cleanup hooks run in the response event. A borrowed slot is restored immediately unless a hook returns a Promise.

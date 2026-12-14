@@ -165,6 +165,8 @@ const monitor = await legacy.getAsync('monitor')
 
 At the top-level, `getAsync('dbPromise')` follows JavaScript await semantics and resolves to `Database`.
 
+A sync Promise can reject while a declarative consumer is still waiting for its async dependencies, even if they later succeed. Handle early rejection where you create the Promise. When dependency resolution fails before invoking the consumer, InferDI makes a best-effort attempt to observe rejections from undelivered native Promise results of classes and factories. That can be too late for an early rejection. Promises supplied as values, inputs or overrides remain the caller’s responsibility.
+
 ## Dynamic Boundaries
 
 - If an optional position, a variadic rest, or a union of tuples can select both sync and async paths, resolve the class with `getAsync()`. Its companion has type `Lazy<Class> | AsyncLazy<Class>`. A class is guaranteed async when every tuple variant has a required position that always selects an async key.
@@ -173,7 +175,7 @@ At the top-level, `getAsync('dbPromise')` follows JavaScript await semantics and
 - Declarative cycles and cold lifetime violations fail during synchronous preflight. Calls through a captured container after a Promise boundary create dynamic edges outside that analysis.
 - `AsyncLazy<T>` defers resolution; it does not add retry, cancellation, or rollback.
 - An already-started async transient may continue without a teardown handle if a later dependency fails during preflight.
-- A dynamic cycle through `AsyncLazy.get()` after a Promise boundary can wait on its own cached pending Promise. The synchronous cycle detector cannot report that deadlock.
+- Development detects wait cycles it can observe through Promise adoption, including cycles through `AsyncLazy.get()`. An indirect wait through an arbitrary async continuation can still deadlock.
 
 See [Factories](./factories) for synchronous construction and [Scopes and Disposal](./scopes) for the ownership model.
 

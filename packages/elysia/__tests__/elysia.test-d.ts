@@ -385,3 +385,101 @@ describe('@inferdi/elysia types', () => {
     void app
   })
 })
+
+const inputs = new Container().declareScopeInputs<{name: string}>()
+const empty = inputs.createScope()
+const ready = inputs.createScope({name: 'ready'})
+declare const overloaded: {
+  createScope(): typeof empty
+  createScope(name: string): typeof ready
+}
+// @ts-expect-error The final overload cannot describe a no-argument call
+inferdiElysia({container: overloaded})
+inferdiElysia({container: overloaded, createScope: r => r.createScope(), setupScope(scope) {
+  expectTypeOf(scope).toEqualTypeOf<typeof empty>()
+}})
+inferdiElysia({container: overloaded, createScope: r => r.createScope('ok'), setupScope(scope) {
+  expectTypeOf(scope.get('name')).toEqualTypeOf<string>()
+}})
+
+type Named = InferdiElysiaOptions<typeof root, 'custom'>
+const named: Named = {container: root, key: 'custom'}
+inferdiElysia(named)
+// @ts-expect-error Omitting the key would install di instead of custom
+const missingKey: Named = {container: root}
+
+inferdiElysia({
+  container: root,
+  setupValidatedScope(_scope, ctx) {
+    expectTypeOf(ctx.query).toBeUnknown()
+    expectTypeOf(ctx.params).toBeUnknown()
+    expectTypeOf(ctx.headers).toBeUnknown()
+    // @ts-expect-error Static routes may have no params
+    ctx.params.id
+    // @ts-expect-error Schemas can decode strings into numbers
+    ctx.params?.id?.toUpperCase()
+    // @ts-expect-error Validated fields need narrowing
+    ctx.query.page?.trim()
+    // @ts-expect-error Headers are also decoded
+    ctx.headers.count?.trim()
+    // @ts-expect-error Cookie values are schema-dependent
+    ctx.cookie?.token?.value.trim()
+    // @ts-expect-error Body schema is unknown
+    ctx.body.id
+  }
+})
+
+inferdiElysia({container: root, setupScope(_scope, ctx) {
+  // @ts-expect-error Static routes have no params in AOT
+  ctx.params.id
+  // @ts-expect-error A query parameter can be absent
+  ctx.query.id.trim()
+  // @ts-expect-error Dynamic schema defaults may be numbers
+  ctx.params?.id?.trim()
+  // @ts-expect-error Header defaults are also schema-dependent
+  ctx.headers.count?.trim()
+}})
+
+declare const dynamicOptions: InferdiElysiaOptions<typeof root, string> & {scopePerRequest?: true}
+inferdiElysia(dynamicOptions)
+declare const patternOptions: InferdiElysiaOptions<typeof root, `tenant-${string}`> & {scopePerRequest?: true}
+inferdiElysia(patternOptions)
+// @ts-expect-error A pattern that excludes the default slot needs a key
+const missingPattern: InferdiElysiaOptions<typeof root, `tenant-${string}`> = {container: root}
+
+declare const alternatives: InferdiElysiaOptions<typeof root, 'custom' | 'di'> & {scopePerRequest?: true}
+inferdiElysia(alternatives)
+
+const rootOptions: InferdiElysiaOptions<typeof root, 'custom'> = {
+  container: root, scopePerRequest: false, key: 'custom'
+}
+inferdiElysia(rootOptions)
+// @ts-expect-error A reserved key invalidates the entire union
+const reservedOptions: InferdiElysiaOptions<typeof root, 'di' | 'body'> = {container: root, key: 'di'}
+
+declare function mixedCreator(parent: typeof inputs, context: unknown): typeof empty
+declare function mixedCreator(): typeof ready
+// @ts-expect-error The adapter passes the root and context
+inferdiElysia({container: inputs, createScope: mixedCreator})
+inferdiElysia({
+  container: inputs,
+  createScope: (parent, ctx) => mixedCreator(parent, ctx),
+  setupScope(scope) { expectTypeOf(scope).toEqualTypeOf<typeof empty>() }
+})
+
+// Optional factories still need a safe default, even through a spread.
+declare const optionalFactory: {container: typeof inputs, createScope?: () => typeof empty}
+inferdiElysia(optionalFactory)
+declare const optionalInput: {container: typeof inputs, createScope?: () => typeof ready}
+// @ts-expect-error The input may be missing at setup
+inferdiElysia({...optionalInput, setupScope(scope: typeof ready) { scope.get('name') }})
+
+// Preserve contextual typing when setup precedes a context-sensitive factory.
+inferdiElysia({
+  container: inputs,
+  setupScope(scope) { expectTypeOf(scope).toEqualTypeOf<typeof empty>() },
+  createScope: parent => parent.createScope()
+})
+
+// @ts-expect-error A root-only alternative must not make a required factory optional
+const missingFactory: import('../src/index').InferdiElysiaOptions<typeof inputs, 'di', typeof ready> = optionalInput

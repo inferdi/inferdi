@@ -1,3 +1,7 @@
+---
+description: "Compare typed dependency injection scopes in React, React Native, Vue, and Svelte. See where each framework creates, shares, and disposes a scope."
+---
+
 # Frontend Frameworks
 
 Frontend examples create scopes at page, route, screen, or feature boundaries. They keep their own small builders instead of importing the server-side shared module.

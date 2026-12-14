@@ -68,6 +68,8 @@ React `Activity` 隐藏内容时会断开 Effects 并结束 managed generation�
 
 Managed Effects 不会在服务器运行。`ScopeProvider` 在服务器和第一次 hydration render 中只输出 fallback，然后在 client commit 后创建 scope。
 
+绑定的浅拷贝保留同一个 `useContainer` 函数和清理顺序。受管理的子作用域先于父作用域完成清理。外部 `Provider` 的容器仍由调用方管理。
+
 ## 错误
 
 工厂错误会进入最近的 Error Boundary。释放错误交由同步的 `onDisposeError` 回调或 `console.error` 处理。要异步上报，可以在回调里调用 `void reportCleanupError(error)`。

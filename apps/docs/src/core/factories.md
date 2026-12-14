@@ -96,6 +96,8 @@ const container = new Container()
 
 Consumers of `mailer` now see `Mailer`, not `SendGridMailer`.
 
+InferDI passes one resolver argument even when the factory ignores it. With inferred types, an overloaded factory needs a signature that accepts that resolver. The result combines the return types of applicable overloads and may be `unknown` when the signature analysis reaches its limit. If you supply an explicit service type, TypeScript can accept the factory through a different overload, such as a zero-argument overload. Use a single-signature wrapper such as `resolver => buildMailer(resolver)` so TypeScript checks the actual call.
+
 ## Choose the Promise Contract
 
 A Promise returned by `registerFactory` is the service value itself: `.get()` returns `Promise<T>` and dependent factories receive that same Promise. Use this only when the Promise belongs in the synchronous graph.

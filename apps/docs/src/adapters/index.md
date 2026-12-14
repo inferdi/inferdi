@@ -20,12 +20,16 @@ React uses a component lifecycle rather than the request lifecycle below. Its ex
 
 ## Common Lifecycle Contract
 
-In scoped mode every adapter runs the same steps for each request:
+The normal request lifecycle in scoped mode has four steps.
 
 1. **Create** the scope from the root container (`createScope`, default `root.createScope()`). Elysia 2 creates it only after input validation succeeds.
 2. **Set up** the scope with `setupScope` when additional initialization is needed before handlers run. It may be async. Hono, Koa, and Express set the context field before `setupScope`. Both Elysia adapters expose the scope after `setupScope`. Elysia 1 runs setup before validation, and Elysia 2 runs it after validation. Fastify sets `request.di` after setup succeeds and makes it available temporarily to cleanup hooks if setup fails.
 3. **Handle** the request. Route handlers use the exposed scope. Error handlers can use it when the framework exposes the scope to them.
 4. **Dispose** the scope at the framework's safe completion point (`disposeScope`, default `scope.dispose()`), unless ownership was transferred.
+
+The default scope type describes `root.createScope()` without inputs. If a structural root has ambiguous overloads, pass `createScope: root => root.createScope()` or supply the required inputs there. For named options, pass `key` whenever its type excludes `di`. Wrap an overloaded factory in a single call such as `createScope: (root, ctx) => open(root, ctx)` before annotating options. A type annotation can hide its overloads.
+
+If setup depends on inputs supplied by a factory, make `createScope` required in the options you pass. An optional factory allows a call to `root.createScope()` without those inputs.
 
 ### Shared options
 
@@ -50,7 +54,7 @@ In scoped mode every adapter runs the same steps for each request:
 
 | Adapter | Difference                                                                                                                                    |
 |---------|-----------------------------------------------------------------------------------------------------------------------------------------------|
-| Fastify | Disposes in `onResponse`; abort cleanup uses `reply.raw` `close`; root disposal can be opted into with `disposeRootOnClose`.                     |
+| Fastify | Automatic cleanup after a completed response requires the chain to reach [InferDI’s `onResponse` hook](./fastify#response-hook-errors). An interruption can also block opt-in root shutdown. |
 | Hono    | Disposes after `await next()`; streaming helpers can return before stream work finishes, so streaming routes often need `skipInferdiDispose`. |
 | Koa     | Waits for Node response `finish` or `close`, so normal stream bodies do not need a skip.                                                      |
 | Express | Cannot detect a handled downstream route error from callback middleware; a skipped failed request remains application-owned.                  |

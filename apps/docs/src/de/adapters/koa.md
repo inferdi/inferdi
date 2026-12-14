@@ -127,3 +127,5 @@ Ein beobachteter Fehler in nachgelagerter Middleware übergeht den Skip bei auto
 Ein einziger Aufruf von `skipInferdiDispose(ctx)` gilt für alle InferDI-Middleware-Instanzen dieser Anfrage, auch mit unterschiedlichen State-Schlüsseln. Die Anwendung muss jeden behaltenen Scope freigeben.
 
 Freigabe-Hooks mit demselben Schlüssel laufen nacheinander. Jeder sieht bis zu seinem Abschluss seinen eigenen Scope. Danach wird der vorherige Wert wiederhergestellt. Prüfe bei dynamischen Schlüsseln vor der Auflösung, ob der Scope vorhanden ist.
+
+Synchrone Freigabe-Hooks laufen im Antwortereignis. Der vorherige Wert wird sofort wiederhergestellt, sofern kein Hook ein Promise zurückgibt.

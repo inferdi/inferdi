@@ -536,3 +536,19 @@ const branchOnly: Container.ReadyKeys<SyncBranch | AsyncBranch> = 'localOnly'
 // @ts-expect-error — the other branch requires getAsync()
 const notAlwaysSync: Container.SyncReadyKeys<SyncBranch | AsyncBranch> = 'mixed'
 void [readyInBoth, syncInBoth, branchOnly, notAlwaysSync]
+
+declare function overloadedFactory(reader: {has(key: string): boolean}): string
+declare function overloadedFactory(): number
+const factories = new Container()
+  .registerFactory('text', overloadedFactory)
+  .registerFactory('selectedText', overloadedFactory, [], undefined, 'later')
+const factoryText: string = factories.get('text')
+const later: string = factories.get('later').get()
+// @ts-expect-error — InferDI always passes a reader
+factories.get('selectedText').toFixed()
+void [factoryText, later]
+
+declare function numericFactory(): number
+declare function numericFactory(id: number): string
+// @ts-expect-error — the reader matches neither overload
+new Container().registerFactory('numeric', numericFactory)

@@ -1,3 +1,7 @@
+---
+description: "Справочник API ядра InferDI для TypeScript. Методы регистрации и получения сервисов, создания скоупов, композиции модулей и освобождения ресурсов."
+---
+
 # Справочник API
 
 Здесь кратко описан публичный API ядра. Полные определения обобщённых типов приведены в README пакета и опубликованных декларациях TypeScript.
@@ -63,10 +67,12 @@ class Container<T extends DependenciesMap = Record<never, never>> {
 | Метод | Аргумент функции | Тип в графе | Разрешение |
 | --- | --- | --- | --- |
 | `registerClass` | Аргументы конструктора из `deps` | `Spec` или `AsyncSpec`, если есть асинхронные зависимости | `get` или `getAsync` |
-| `registerFactory(key, factory, ...)` | Контейнер, отфильтрованный по времени жизни | `Spec<ReturnType>` | `get` |
+| `registerFactory(key, factory, ...)` | Резолвер только для чтения, отфильтрованный по времени жизни | `Spec` результата фабрики | `get` |
 | `registerFactory(key, factory, deps, ...)` | Контейнер с доступом только к `deps` | `Spec` с требованиями к входным данным | `get` |
 | `registerAsyncFactory` | Значения зависимостей по порядку, после ожидания декларативных асинхронных зависимостей | `AsyncSpec<Awaited<ReturnType>>` | `getAsync` |
 | `registerValue` | Нет | Внешний singleton `Spec` | `get` |
+
+В разделе [Фабрики](../core/factories) описано, какие перегрузки учитывает вывод типов и как явный тип сервиса влияет на проверку.
 
 `registerClass`, `registerFactory` и `registerAsyncFactory` поддерживают время жизни `singleton`, `scoped` и `transient`. При добавлении ленивой обёртки через `registerFactory` укажите время жизни явно, даже если это `singleton`. `registerValue` всегда создаёт singleton-регистрацию, значение которой принадлежит внешнему коду.
 

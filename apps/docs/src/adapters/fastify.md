@@ -1,6 +1,6 @@
 # Fastify Adapter
 
-[`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) is a Fastify v5 plugin. In scoped mode it exposes the root as `app.di`, creates one request scope in `onRequest`, exposes it as `request.di`, and disposes it in `onResponse`.
+[`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) is a Fastify v5 plugin. In scoped mode it exposes the root as `app.di`, creates one request scope in `onRequest`, exposes it as `request.di`, and registers cleanup in `onResponse`.
 
 ## Install
 
@@ -106,8 +106,20 @@ Root-only mode installs no request decoration and no request lifecycle hooks.
 - `request.di` is exposed only after setup succeeds.
 - Setup failure disposes the half-built scope and surfaces only the original setup error.
 - Cleanup hooks observe `request.di` while they run.
-- A failed request ignores `skipInferdiDispose` and still disposes, subject to `autoDispose`.
+- An error observed by the adapter overrides `skipInferdiDispose`. The `autoDispose` policy still applies.
 - If the client disconnects before the native response finishes, its `close` event triggers cleanup. When setup is still pending, the adapter releases the scope once setup settles without handing it to the route.
 - Root disposal errors propagate through `fastify.close()` only when `disposeRootOnClose` is enabled.
 
-With `autoDispose: false` or a predicate returning `false`, `request.di` remains available after response or abort cleanup so application code can dispose the retained scope.
+If the connection has already closed when the plugin runs, it skips creation. With `disposeRootOnClose: true`, shutdown waits for pending creation, setup and automatic cleanup, including error reporting. The application must finish work with manually retained scopes before closing the root.
+
+### How to keep `onResponse` errors from blocking cleanup {#response-hook-errors}
+
+Earlier shared and inherited `onResponse` hooks must continue the chain. A throw, rejection or `done(error)` can prevent cleanup. With `disposeRootOnClose: true`, `app.close()` can then wait indefinitely. Neither socket close after a completed write nor `await reply` proves that hooks have finished.
+
+Handle errors inside each hook, including failures of the logger. Let async hooks resolve normally. In callback hooks call `done()` exactly once without an error. Keep these styles separate. If Fastify skips the cleanup hook, `onDisposeError` never receives the earlier error.
+
+### Manual ownership
+
+For a single successful request, call `skipInferdiDispose(request)` before sending the response. A client abort after handoff respects the skip. For all requests, `autoDispose: false` transfers ownership at exposure. A predicate must actually run and return `false` to transfer ownership.
+
+Arrange cleanup independently of later response hooks, including for errors and disconnects. Once all work using the scope has finished, call `await scope.dispose()` once in a `finally` block. If retained work can outlive the server, keep `disposeRootOnClose: false` and await all child teardown before disposing the root.

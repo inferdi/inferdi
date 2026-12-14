@@ -140,3 +140,7 @@ app.get('/events', (context) => {
 A failure in either setup hook closes the unfinished scope before application error handling, including with manual disposal configured. In validated setup each plugin sees its own scope, even when keys coincide. A single literal key guarantees the slot. Dynamic keys expose optional slots. Choose a key outside Elysia’s context fields and the reserved keys `phase`, `error`, `__proto__`, `constructor` and `prototype`. Register the plugin before a response-producing `onError` so it can observe route errors that override skip.
 
 Use TypeScript 5.4 or later for Elysia’s native route inference.
+
+In `createScope` and `setupScope`, route params may be absent and schema defaults can already be present. In `setupValidatedScope`, narrow `body`, `query`, `params` and `headers` from `unknown`. A schema can replace the whole value. AOT can skip unused parsers, including cookies. Use `context.request.headers` for raw headers.
+
+With `aot: false`, Elysia 1.4.20 and 1.4.32 can run `onAfterResponse` while an async `onError` is still awaiting work. The scope may already be closed when the handler resumes. Use AOT or copy the data you need before awaiting.

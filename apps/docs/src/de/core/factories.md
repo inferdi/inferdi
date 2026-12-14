@@ -96,6 +96,8 @@ const container = new Container()
 
 Verbraucher von `mailer` sehen nun `Mailer` statt `SendGridMailer`.
 
+InferDI übergibt immer einen Resolver, auch wenn die Factory das Argument ignoriert. Bei Typinferenz muss eine überladene Factory eine Signatur besitzen, die diesen Resolver akzeptiert. Der Ergebnistyp vereint die Rückgabetypen der passenden Überladungen und kann bei Erreichen der Analysegrenze `unknown` sein. Gibst du den Servicetyp explizit an, kann TypeScript die Factory über eine andere Überladung akzeptieren, etwa eine ohne Argumente. Mit einem Wrapper wie `resolver => buildMailer(resolver)` prüft TypeScript den tatsächlichen Aufruf.
+
 ## Den Promise-Vertrag wählen
 
 Ein von `registerFactory` zurückgegebenes Promise ist selbst der Servicewert: `.get()` liefert `Promise<T>`, und abhängige Factories erhalten dasselbe Promise. Nutze dies nur, wenn das Promise zum synchronen Graphen gehören soll.

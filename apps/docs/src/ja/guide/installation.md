@@ -119,7 +119,7 @@ pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ### Elysia 2
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
 ```
 
 Elysia は、使用するバージョンに対応したコマンドを実行してください。rc.7 で動作確認済みの Node HTTP アダプターと Bun のバージョンは [Elysia 2 ガイド](../adapters/elysia2)に記載しています。

@@ -113,3 +113,5 @@ Anders als die übrigen Adapter kann Express die Freigabe eines übersprungenen 
 Ein Aufruf von `skipInferdiDispose(req)` gilt für jede InferDI-Middleware-Instanz derselben Anfrage. Die Anwendung muss alle Scopes behalten und freigeben; `req.di` enthält nur den von der letzten Middleware zugewiesenen Scope.
 
 Schlägt das Setup fehl, stellt Express den vorherigen Wert von `req.di` wieder her. Routing-Signale werden als `Error` weitergegeben und behalten den ursprünglichen Wert in `cause`. Freigabe-Hooks mit gemeinsamem `req.di` laufen nacheinander. Jeder sieht bis zu seinem Abschluss seinen eigenen Scope.
+
+Synchrone Freigabe-Hooks laufen im Antwortereignis. Der vorherige Wert wird sofort wiederhergestellt, sofern kein Hook ein Promise zurückgibt.

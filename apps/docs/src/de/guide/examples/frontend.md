@@ -1,3 +1,7 @@
+---
+description: "Vergleiche typisierte DI-Scopes in React, React Native, Vue und Svelte. Die Beispiele zeigen, wie jede Integration Scopes erstellt, weitergibt und freigibt."
+---
+
 # Frontend-Frameworks
 
 Frontend-Beispiele öffnen Scopes für Seiten, Routen, Screens oder Features. Sie verwenden eigene kleine Builder statt des gemeinsamen Servermoduls.

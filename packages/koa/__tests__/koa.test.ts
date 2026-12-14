@@ -1627,3 +1627,26 @@ describe('@inferdi/koa', () => {
     expect(root.scopes[0]?.disposeCalls).toBe(1)
   })
 })
+
+it.each(['predicate', 'sink'])('restores a borrowed slot synchronously with a sync %s', async policy => {
+  const events: string[] = []
+  const inner = new TestScope()
+  const app = new Koa<AppState>()
+    .use(inferdiKoa({
+      container: new TestRoot(),
+      ...(policy === 'predicate' ? {autoDispose: () => true} : {onDisposeError() {}}),
+      disposeScope() {
+        events.push('dispose')
+        queueMicrotask(() => events.push('microtask'))
+      }
+    }))
+    .use(inferdiKoa({container: new TestRoot(), createScope: () => inner}))
+    .use(ctx => {
+      ctx.res.once('finish', () => events.push(ctx.state.di === inner ? 'inner' : 'outer'))
+      ctx.body = 'ok'
+    })
+
+  await requestText(app, '/')
+  expect(events).toEqual(['dispose', 'inner', 'microtask'])
+  expect(inner.disposeCalls).toBe(1)
+})

@@ -326,3 +326,59 @@ describe('@inferdi/koa types', () => {
     })
   })
 })
+
+const inputs = new Container().declareScopeInputs<{name: string}>()
+const empty = inputs.createScope()
+const ready = inputs.createScope({name: 'ready'})
+declare const overloaded: {
+  createScope(): typeof empty
+  createScope(name: string): typeof ready
+}
+// @ts-expect-error The final overload cannot describe a no-argument call
+inferdiKoa({container: overloaded})
+inferdiKoa({container: overloaded, createScope: r => r.createScope(), setupScope(scope) {
+  expectTypeOf(scope).toEqualTypeOf<typeof empty>()
+}})
+inferdiKoa({container: overloaded, createScope: r => r.createScope('ok'), setupScope(scope) {
+  expectTypeOf(scope.get('name')).toEqualTypeOf<string>()
+}})
+
+type Named = InferdiKoaOptions<typeof root, {}, {}, 'custom'>
+const named: Named = {container: root, key: 'custom'}
+inferdiKoa(named)
+// @ts-expect-error Omitting the key would install di instead of custom
+const missingKey: Named = {container: root}
+
+declare const dynamicOptions: InferdiKoaOptions<typeof root, {}, {}, string>
+inferdiKoa(dynamicOptions)
+declare const patternOptions: InferdiKoaOptions<typeof root, {}, {}, `tenant-${string}`>
+inferdiKoa(patternOptions)
+// @ts-expect-error A pattern that excludes the default slot needs a key
+const missingPattern: InferdiKoaOptions<typeof root, {}, {}, `tenant-${string}`> = {container: root}
+
+declare const alternatives: InferdiKoaOptions<typeof root, {}, {}, 'custom' | 'di'>
+inferdiKoa(alternatives)
+
+declare function mixedCreator(parent: typeof inputs, context: unknown): typeof empty
+declare function mixedCreator(): typeof ready
+// @ts-expect-error The adapter passes the root and context
+inferdiKoa({container: inputs, createScope: mixedCreator})
+inferdiKoa({
+  container: inputs,
+  createScope: (parent, ctx) => mixedCreator(parent, ctx),
+  setupScope(scope) { expectTypeOf(scope).toEqualTypeOf<typeof empty>() }
+})
+
+// Optional factories still need a safe default, even through a spread.
+declare const optionalFactory: {container: typeof inputs, createScope?: () => typeof empty}
+inferdiKoa(optionalFactory)
+declare const optionalInput: {container: typeof inputs, createScope?: () => typeof ready}
+// @ts-expect-error The input may be missing at setup
+inferdiKoa({...optionalInput, setupScope(scope: typeof ready) { scope.get('name') }})
+
+// Preserve contextual typing when setup precedes a context-sensitive factory.
+inferdiKoa({
+  container: inputs,
+  setupScope(scope) { expectTypeOf(scope).toEqualTypeOf<typeof empty>() },
+  createScope: parent => parent.createScope()
+})

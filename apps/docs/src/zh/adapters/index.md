@@ -20,12 +20,16 @@ React 使用组件 lifecycle，而不是下面的 request lifecycle。外部 `Pr
 
 ## 通用生命周期契约
 
-在作用域模式下，每个适配器对每个请求都会执行相同的步骤：
+在作用域模式下，请求通常经过四个阶段。
 
 1. 从根容器**创建**作用域（`createScope`，默认为 `root.createScope()`）。Elysia 2 在输入验证通过后才创建作用域。
 2. 如需在处理器运行前进行额外初始化，可使用 `setupScope` **设置**作用域。该步骤可以是异步的。 Hono、Koa 和 Express 在 `setupScope` 前将作用域放入上下文。两个 Elysia 适配器都在 `setupScope` 后提供作用域。Elysia 1 在验证前运行此回调，Elysia 2 则在验证后运行。Fastify 在设置成功后写入 `request.di`。如果设置失败，清理钩子仍可临时访问该作用域。
 3. **处理**请求。路由处理器使用公开的作用域。框架提供该作用域时，错误处理器也可以使用它。
 4. 在框架安全的完成时机**释放**作用域（`disposeScope`，默认为 `scope.dispose()`），除非所有权已被转移。
+
+默认作用域类型对应无输入的 `root.createScope()`。若结构兼容的容器存在重载歧义，请指定 `createScope: root => root.createScope()` 或在该函数中传入所需输入。命名选项的键类型不包含 `di` 时，必须提供 `key`。请在标注选项类型之前用 `createScope: (root, ctx) => open(root, ctx)` 这样的显式调用包装重载工厂。类型注解可能隐藏重载。
+
+如果初始化依赖工厂提供的输入，请将传入选项中的 `createScope` 设为必填项。工厂可选时，适配器可以直接调用 `root.createScope()`，此时没有这些输入。
 
 ### 共享选项
 
@@ -50,7 +54,7 @@ React 使用组件 lifecycle，而不是下面的 request lifecycle。外部 `Pr
 
 | 适配器 | 差异 |
 | --- | --- |
-| Fastify | 在 `onResponse` 中释放；中止清理使用 `reply.raw` `close`；可通过 `disposeRootOnClose` 选择启用根容器释放。 |
+| Fastify | 响应发送完成后，只有执行到 [InferDI 的 `onResponse` 钩子](./fastify#response-hook-errors) 才能自动清理。如果启用了根容器自动释放，中断钩子链还可能阻塞服务器关闭。 |
 | Hono | 在 `await next()` 之后释放；流式辅助函数可能在流工作完成之前就返回，因此流式路由通常需要 `skipInferdiDispose`。 |
 | Koa | 等待 Node 响应的 `finish` 或 `close`，因此普通的流式响应体不需要跳过。 |
 | Express | 无法从回调式中间件检测到一个已被处理的下游路由错误；一个被跳过且失败的请求仍归应用所有。 |

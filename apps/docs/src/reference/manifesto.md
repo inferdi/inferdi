@@ -1,3 +1,7 @@
+---
+description: "Read the design principles behind InferDI. Learn how TypeScript checks dependency graphs and how the container manages scopes and service lifetimes."
+---
+
 <!--@include: ../../../../MANIFESTO.md-->
 
 <script setup lang="ts">

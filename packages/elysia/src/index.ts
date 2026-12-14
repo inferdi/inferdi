@@ -67,13 +67,66 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
   createScope(): Scope
 }
 
+// TS matches overloads from the end. Pad short lists for TS 5.2 and
+// require a marker before the three signatures supported by core.
+declare const marker: unique symbol
+type Padding = {
+  (this: typeof marker, input: 1): void
+  (this: typeof marker, input: 2): void
+  (this: typeof marker, input: 3): void
+}
+
+// Keep an invalid branch visible in unions. Only the last signature may
+// accept zero arguments. Otherwise the application must choose a factory.
+type ScopeResult<F> = [F] extends [never] ? false : F extends unknown
+  ? Padding & F extends {
+      (this: infer First, ...args: never[]): unknown
+      (...args: infer A): unknown
+      (...args: infer B): unknown
+      (...args: infer C): infer S extends InferdiScope
+    }
+    ? [First] extends [typeof marker]
+      ? [] extends A | B ? false
+        : [] extends C ? [S] extends [never] ? false : S
+          : false
+      : false
+    : false
+  : never
+
+// A supplied callback can also have an unrelated last overload. Capture
+// the inferred function before contextual typing erases the other signatures.
+type Overloaded<F> = F extends unknown
+  ? Padding & F extends {
+      (this: infer Previous, ...args: never[]): unknown
+      (...args: never[]): unknown
+    }
+    ? [Previous] extends [typeof marker] ? never : F
+    : never
+  : never
+
+// With exactOptionalPropertyTypes, TS treats an optional never as a
+// discriminant and accepts a missing factory in the scoped union branch.
+// An uninhabitable callable keeps the prohibition without that narrowing.
+type ForbiddenFactory = (() => never) & {readonly [marker]: never}
+
+type FactoryCheck<F> = {readonly createScope?: F} &
+  ([Overloaded<F>] extends [never] ? unknown : {readonly createScope: never})
+
+type IsDefaultScope<Root extends InferdiRoot, Scope> =
+  [ScopeResult<Root['createScope']>] extends [Scope] ? true : false
+
 /**
  * Extracts the request-scope type created by a root container.
  *
  * @template Root - A structural root container with `createScope()`.
  */
 export type InferdiScopeOf<Root extends InferdiRoot> =
-  ReturnType<Root['createScope']>
+  ScopeResult<Root['createScope']> extends infer S ? S extends InferdiScope ? S : InferdiScope : never
+
+type KeyOption<Key extends string> = {
+  /** Required when the default 'di' slot is unavailable. */
+  readonly key?: CustomKey<Key>
+} & ('di' extends CustomKey<Key> ? unknown : {readonly key: CustomKey<Key>})
 
 // A single literal guarantees a property. A dynamic key only reserves possibilities.
 type KeyChoices<Key extends string> = { [K in Key]: Record<K, never> }[Key]
@@ -87,7 +140,7 @@ const reservedKeys = [
   'path', 'route', 'url', 'qi', 'request', 'store', 'status', 'response', 'responseValue',
   'contentType', 'phase', 'error', 'code', '__proto__', 'constructor', 'prototype'
 ] as const
-const reservedKeySet = new Set<string>(reservedKeys)
+const reservedKeySet = /* @__PURE__ */ new Set<string>(reservedKeys)
 type CustomKey<Key extends string> = Key & (
   Extract<Key, (typeof reservedKeys)[number]> extends never ? unknown : never
 )
@@ -117,32 +170,16 @@ export type InferdiElysiaRootContext<
 /** Lifecycle phase that triggered request-scope cleanup. */
 export type InferdiElysiaLifecyclePhase = 'setup' | 'error' | 'afterResponse'
 
-/**
- * Request-time Elysia context passed to scope creation and setup hooks. The
- * unknown route shape matches Elysia's `scoped` plugin visibility, where params
- * can be unavailable for some lifecycle phases.
- *
- * The schema is pinned deliberately rather than widened to `Context<any, any>`:
- * it gives the hooks a stable, typed surface (`request`, `headers`, `query`,
- * `params`) independent of any concrete route's generics, instead of collapsing
- * everything to `any`. The trade-off is coupling to Elysia's `Context` arity —
- * a future major that changes `Context`'s generic parameters may require an
- * update here, but `Context<any, any>` would carry the same exposure with worse
- * type safety.
- *
- * `body`, `cookie`, and `response` are intentionally `unknown`: at the
- * scoped-plugin level the route's body/response types are not known, and `cookie`
- * is left untyped to avoid coupling to Elysia's internal `Cookie<T>` shape. To
- * read them inside `setupValidatedScope`, cast to your own route schema.
- */
-export type InferdiElysiaRequestContext = Context<{
+type RequestContext = Omit<Context, 'body' | 'params' | 'query' | 'headers'> & {
   body: unknown
-  headers: Record<string, string | undefined>
-  query: Record<string, string>
-  params: Record<string, string | undefined>
-  cookie: unknown
-  response: unknown
-}>
+}
+
+/** Raw request fields available during derive, before route validation. */
+export type InferdiElysiaRequestContext = RequestContext & {
+  params: Record<string, unknown> | undefined
+  query: Record<string, unknown>
+  headers: Record<string, unknown>
+}
 
 /**
  * Narrow cleanup context passed to `disposeScope`, `autoDispose`, and
@@ -172,7 +209,13 @@ export type InferdiElysiaLifecycleContext<
 export type InferdiElysiaValidatedContext<
   Scope extends InferdiScope,
   Key extends string = 'di',
-> = InferdiElysiaRequestContext & InferdiElysiaContext<Scope, Key>
+> = Omit<RequestContext, 'cookie'> & {
+  // Schemas can replace the whole field. AOT can skip unused parsers.
+  params: unknown
+  query: unknown
+  headers: unknown
+  cookie: Context['cookie'] | undefined
+} & InferdiElysiaContext<Scope, Key>
 
 /**
  * Context fragment accepted by {@link skipInferdiDispose}. Any Elysia context
@@ -200,11 +243,17 @@ export type ScopedOptions<
   Root extends InferdiRoot,
   Key extends string,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+> = RequestOptions<Root, Key, Scope> & (IsDefaultScope<Root, Scope> extends true ? unknown : {
+  readonly createScope: CreateScope<Root, Scope>
+})
+
+type RequestOptions<
+  Root extends InferdiRoot,
+  Key extends string,
+  Scope extends InferdiScope
 > = {
   /** The root container. */
   readonly container: Root
-  /** Elysia context key. Defaults to `'di'`. */
-  readonly key?: CustomKey<Key>
   /** Scoped mode marker. Omit or set `true` to keep per-request scopes. */
   readonly scopePerRequest?: true
   /**
@@ -250,9 +299,7 @@ export type ScopedOptions<
     error: unknown,
     context: InferdiElysiaLifecycleContext<Scope, Key>
   ) => MaybePromise<void>
-} & (InferdiScopeOf<Root> extends Scope ? unknown : {
-  readonly createScope: CreateScope<Root, Scope>
-})
+} & KeyOption<Key>
 
 /**
  * Options for root-only mode (`scopePerRequest: false`): exposes the root
@@ -267,12 +314,10 @@ export type RootOnlyOptions<
 > = {
   /** The root container. */
   readonly container: Root
-  /** Elysia context key. Defaults to `'di'`. */
-  readonly key?: CustomKey<Key>
   /** Root-only mode marker. */
   readonly scopePerRequest: false
   /** Forbidden in root-only mode. */
-  readonly createScope?: never
+  readonly createScope?: ForbiddenFactory
   /** Forbidden in root-only mode. */
   readonly setupScope?: never
   /** Forbidden in root-only mode. */
@@ -283,7 +328,7 @@ export type RootOnlyOptions<
   readonly autoDispose?: never
   /** Forbidden in root-only mode. */
   readonly onDisposeError?: never
-}
+} & KeyOption<Key>
 
 /**
  * Plugin options. A discriminated union on `scopePerRequest`:
@@ -549,7 +594,7 @@ async function disposeAfterSetupFailure<
     | undefined
 ): Promise<never> {
   /*
-   * Finding 2: surface only the original setup error; cleanup failures go to
+   * Surface only the original setup error; cleanup failures go to
    * `onDisposeError`, else are logged — never aggregated into the thrown error
    */
   const errors: unknown[] = []
@@ -601,6 +646,18 @@ export function skipInferdiDispose(
   skippedRequests.add(context.set ?? context.request)
 }
 
+// A required factory supplies the scope directly. Keep the zero-argument
+// compatibility check for omitted and optional factories in the next overload.
+export function inferdiElysia<
+  Root extends InferdiRoot,
+  Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
+>(
+  options: FactoryCheck<Factory> & RequestOptions<Root, 'di', Scope> & {
+    readonly createScope: CreateScope<Root, Scope>
+  }
+): InferdiElysiaScopedPlugin<Scope, 'di'>
+
 /**
  * Creates an Elysia plugin that opens one InferDI request scope per request and
  * exposes it as `di`.
@@ -611,10 +668,9 @@ export function skipInferdiDispose(
 export function inferdiElysia<
   Root extends InferdiRoot,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
 >(
-  options: Omit<ScopedOptions<Root, 'di', Scope>, 'key'> & {
-    readonly key?: 'di'
-  }
+  options: FactoryCheck<Factory> & ScopedOptions<Root, 'di', Scope>
 ): InferdiElysiaScopedPlugin<Scope, 'di'>
 
 /**
@@ -629,10 +685,9 @@ export function inferdiElysia<
   Root extends InferdiRoot,
   const Key extends string,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
 >(
-  options: ScopedOptions<Root, Key, Scope> & {
-    readonly key: Key
-  }
+  options: FactoryCheck<Factory> & ScopedOptions<Root, Key, Scope>
 ): InferdiElysiaScopedPlugin<Scope, Key>
 
 /**
@@ -644,9 +699,7 @@ export function inferdiElysia<
 export function inferdiElysia<
   Root extends InferdiRoot,
 >(
-  options: Omit<RootOnlyOptions<Root, 'di'>, 'key'> & {
-    readonly key?: 'di'
-  }
+  options: RootOnlyOptions<Root, 'di'>
 ): InferdiElysiaRootPlugin<Root, 'di'>
 
 /**
@@ -660,9 +713,7 @@ export function inferdiElysia<
   Root extends InferdiRoot,
   const Key extends string,
 >(
-  options: RootOnlyOptions<Root, Key> & {
-    readonly key: Key
-  }
+  options: RootOnlyOptions<Root, Key>
 ): InferdiElysiaRootPlugin<Root, Key>
 
 export function inferdiElysia(options: unknown): unknown {

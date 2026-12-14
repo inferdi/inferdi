@@ -140,3 +140,7 @@ app.get('/events', (context) => {
 任一设置钩子失败时，即使配置了手动释放，适配器也会在应用处理错误前释放未完成的作用域。在验证后设置中，即使键相同，各插件也能访问自己的作用域。字面量键保证作用域存在，动态键对应可选属性。请避开 Elysia 上下文的保留字段以及 `phase`、`error`、`__proto__`、`constructor` 和 `prototype`。请在会返回响应的 `onError` 之前注册插件，以便适配器观察到会取消跳过清理的路由错误。
 
 要使用 Elysia 的原生路由类型推断，请使用 TypeScript 5.4 或更高版本。
+
+在 `createScope` 和 `setupScope` 中，路由参数可能不存在，模式默认值也可能已经生效。在 `setupValidatedScope` 中，请将 `body`、`query`、`params` 和 `headers` 从 `unknown` 收窄。模式可以替换整个字段。AOT 可能跳过未使用数据的解析，包括 Cookie。原始请求头可从 `context.request.headers` 获取。
+
+使用 `aot: false` 时，Elysia 1.4.20 和 1.4.32 可能在异步 `onError` 等待期间运行 `onAfterResponse`，恢复执行时作用域可能已经关闭。请使用 AOT 或在 `await` 前复制所需数据。

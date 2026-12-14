@@ -158,6 +158,8 @@ const monitor = await legacy.getAsync('monitor')
 
 Auf oberster Ebene folgt `getAsync('dbPromise')` der JavaScript-`await`-Semantik und liefert die fertige `Database`.
 
+Ein synchroner Promise-Wert kann abgelehnt werden, während der deklarative Verbraucher noch auf seine asynchronen Abhängigkeiten wartet. Das gilt auch, wenn diese später erfolgreich sind. Behandle frühe Ablehnungen dort, wo du das Promise erzeugst. Scheitert die Auflösung vor dem Aufruf des Verbrauchers, versucht InferDI, Ablehnungen nativer Promises zu beobachten, die Klassen oder Factories geliefert haben und die den Verbraucher nicht erreichen. Bei einer frühen Ablehnung kann dieser Versuch zu spät kommen. Für als Werte, Scope-Eingaben oder Overrides übergebene Promises bleibt der Aufrufer verantwortlich.
+
 ## Dynamische Grenzen
 
 - Wenn eine optionale Position, ein Restparameter oder eine Union von Tupeln sowohl synchrone als auch asynchrone Pfade zulässt, löse die Klasse mit `getAsync()` auf. Ihr Begleiter hat den Typ `Lazy<Class> | AsyncLazy<Class>`. Die Klasse ist garantiert asynchron, wenn jede Tupelvariante eine erforderliche Position mit einem stets asynchronen Schlüssel hat.
@@ -166,7 +168,7 @@ Auf oberster Ebene folgt `getAsync('dbPromise')` der JavaScript-`await`-Semantik
 - Deklarative Zyklen und Lebensdauerverletzungen bei kalter Auflösung scheitern während der synchronen Vorprüfung. Zugriffe über erfasste Container nach einer Promise-Grenze erzeugen dynamische Kanten außerhalb dieser Analyse.
 - `AsyncLazy<T>` verzögert die Auflösung, ergänzt aber keine Wiederholungen, Abbrüche oder Rollbacks.
 - Ein bereits gestarteter asynchroner transienter Service kann ohne Freigabezugriff weiterlaufen, wenn eine spätere Abhängigkeit in der Vorprüfung scheitert.
-- Ein dynamischer Zyklus über `AsyncLazy.get()` nach einer Promise-Grenze kann auf das eigene gecachte ausstehende Promise warten. Die synchrone Zykluserkennung erkennt diesen Deadlock nicht.
+- Development erkennt Wartezyklen, die durch die Übernahme eines Promise sichtbar werden, auch über `AsyncLazy.get()`. Indirektes Warten über eine beliebige asynchrone Fortsetzung kann weiterhin zu einem Deadlock führen.
 
 [Factories](./factories) behandelt synchrone Konstruktion, [Scopes und Freigabe](./scopes) die Ressourcenverantwortung.
 

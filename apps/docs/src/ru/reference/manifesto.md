@@ -1,3 +1,7 @@
+---
+description: "Принципы проектирования InferDI. Как TypeScript проверяет граф зависимостей и как контейнер управляет скоупами и временем жизни сервисов."
+---
+
 # Манифест InferDI
 
 <!-- Preserve fragments from the previous manifesto. -->

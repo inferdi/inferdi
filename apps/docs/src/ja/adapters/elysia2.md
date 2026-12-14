@@ -7,7 +7,7 @@
 InferDI `^7.0.0`、バージョンを固定したピア依存関係 `elysia@2.0.0-rc.7`、TypeScript 5.7 以降が必要です。Node.js の最小バージョンは 22.18 です。Node の HTTP サーバーには動作確認済みの `@elysia/node@2.0.0-rc.2` を使用してください。Bun 1.4.5 でも動作を確認しています。
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
 # Node の HTTP サーバーを使う場合
 pnpm add @elysia/node@2.0.0-rc.2
 ```
@@ -19,6 +19,8 @@ pnpm add @elysia/node@2.0.0-rc.2
 <<< ../../../snippets/elysia2.ts#request-scope
 
 `createScope(parent, context)` は、宣言したスコープ入力にリクエストヘッダーの値を渡します。コールバックが受け取るのは Elysia の汎用リクエストコンテキストです。`body.quantity` など、ルートのスキーマに応じた型はハンドラー内で推論されます。ハンドラーの `di.scope` は `createScope` が返したインスタンスそのもので、`setupScope` で初期化したサービスが使えます。独立した `setupValidatedScope` フックは Elysia 1 アダプターのものです。
+
+プラグインは検証後に実行されます。スキーマはフィールド全体を置換できるため、フックでは `body`、`query`、`params`、`headers` を `unknown` から絞り込んでください。ルートハンドラではスキーマの型推論が維持されます。
 
 ## ルート専用モードとカスタムキー
 

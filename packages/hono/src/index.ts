@@ -57,13 +57,56 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
   createScope(): Scope
 }
 
+// TS matches overloads from the end. Pad short lists for TS 5.2 and
+// require a marker before the three signatures supported by core.
+declare const marker: unique symbol
+type Padding = {
+  (this: typeof marker, input: 1): void
+  (this: typeof marker, input: 2): void
+  (this: typeof marker, input: 3): void
+}
+
+// Keep an invalid branch visible in unions. Only the last signature may
+// accept zero arguments. Otherwise the application must choose a factory.
+type ScopeResult<F> = [F] extends [never] ? false : F extends unknown
+  ? Padding & F extends {
+      (this: infer First, ...args: never[]): unknown
+      (...args: infer A): unknown
+      (...args: infer B): unknown
+      (...args: infer C): infer S extends InferdiScope
+    }
+    ? [First] extends [typeof marker]
+      ? [] extends A | B ? false
+        : [] extends C ? [S] extends [never] ? false : S
+          : false
+      : false
+    : false
+  : never
+
+// A supplied callback can also have an unrelated last overload. Capture
+// the inferred function before contextual typing erases the other signatures.
+type Overloaded<F> = F extends unknown
+  ? Padding & F extends {
+      (this: infer Previous, ...args: never[]): unknown
+      (...args: never[]): unknown
+    }
+    ? [Previous] extends [typeof marker] ? never : F
+    : never
+  : never
+
+type FactoryCheck<F> = {readonly createScope?: F} &
+  ([Overloaded<F>] extends [never] ? unknown : {readonly createScope: never})
+
+type IsDefaultScope<Root extends InferdiRoot, Scope> =
+  [ScopeResult<Root['createScope']>] extends [Scope] ? true : false
+
 /**
  * Extracts the request-scope type created by a root container.
  *
  * @template Root - A structural root container with `createScope()`.
  */
 export type InferdiScopeOf<Root extends InferdiRoot> =
-  ReturnType<Root['createScope']>
+  ScopeResult<Root['createScope']> extends infer S ? S extends InferdiScope ? S : InferdiScope : never
 
 // A single literal guarantees a property. A dynamic key only reserves possibilities.
 type KeyChoices<Key extends string> = { [K in Key]: Record<K, never> }[Key]
@@ -140,10 +183,18 @@ export type InferdiHonoOptions<
   E extends Env = Env,
   Key extends string = 'di',
   Scope extends InferdiScope = InferdiScopeOf<Root>,
-> = {
+> = MiddlewareOptions<Root, E, Key, Scope> &
+  ('di' extends Key ? unknown : {readonly key: Key})
+
+type MiddlewareOptions<Root extends InferdiRoot, E extends Env, Key extends string, Scope extends InferdiScope> =
+  RequestOptions<Root, E, Key, Scope> & (IsDefaultScope<Root, Scope> extends true ? unknown : {
+    readonly createScope: CreateScope<Root, Scope, E>
+  })
+
+type RequestOptions<Root extends InferdiRoot, E extends Env, Key extends string, Scope extends InferdiScope> = {
   /** The root container. It is never disposed by this middleware. */
   readonly container: Root
-  /** Hono context variable key. Defaults to `'di'`. */
+  /** Required when the default 'di' slot is unavailable. */
   readonly key?: Key
   /**
    * Overrides how a request scope is created. Defaults to
@@ -183,9 +234,7 @@ export type InferdiHonoOptions<
     error: unknown,
     context: TypedContext<E, Scope, Key>
   ) => MaybePromise<void>
-} & (InferdiScopeOf<Root> extends Scope ? unknown : {
-  readonly createScope: CreateScope<Root, Scope, E>
-})
+}
 
 type TypedContext<
   E extends Env,
@@ -311,6 +360,19 @@ export function skipInferdiDispose(context: Context): void {
   skippedContexts.add(context)
 }
 
+// A required factory supplies the scope directly. Keep the zero-argument
+// compatibility check for omitted and optional factories in the next overload.
+export function inferdiHono<
+  Root extends InferdiRoot,
+  E extends Env = Env,
+  Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
+>(
+  options: FactoryCheck<Factory> & RequestOptions<Root, E, 'di', Scope> & {
+    readonly createScope: CreateScope<Root, Scope, E>
+  } & CheckSlot<E, Scope, 'di'>
+): MiddlewareHandler<E & InferdiHonoScopeEnv<Scope, 'di'>>
+
 /**
  * Creates Hono middleware that opens one InferDI request scope per request and
  * exposes it as `c.var.di`.
@@ -323,10 +385,9 @@ export function inferdiHono<
   Root extends InferdiRoot,
   E extends Env = Env,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
 >(
-  options: Omit<InferdiHonoOptions<Root, E, 'di', Scope>, 'key'> & {
-    readonly key?: 'di'
-  } & CheckSlot<E, Scope, 'di'>
+  options: FactoryCheck<Factory> & MiddlewareOptions<Root, E, 'di', Scope> & CheckSlot<E, Scope, 'di'>
 ): MiddlewareHandler<E & InferdiHonoScopeEnv<Scope, 'di'>>
 
 /**
@@ -343,10 +404,20 @@ export function inferdiHono<
   E extends Env = Env,
   const Key extends string = string,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
 >(
-  options: InferdiHonoOptions<Root, E, Key, Scope> & {
-    readonly key: Key
-  } & CheckSlot<E, Scope, Key>
+  options: FactoryCheck<Factory> & MiddlewareOptions<Root, E, Key, Scope> & {readonly key: Key} & CheckSlot<E, Scope, Key>
+): MiddlewareHandler<E & InferdiHonoScopeEnv<Scope, Key>>
+
+// Preserve literal inference on TS 5.2 before considering named options.
+export function inferdiHono<
+  Root extends InferdiRoot,
+  E extends Env = Env,
+  const Key extends string = string,
+  Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
+>(
+  options: FactoryCheck<Factory> & InferdiHonoOptions<Root, E, Key, Scope> & CheckSlot<E, Scope, Key>
 ): MiddlewareHandler<E & InferdiHonoScopeEnv<Scope, Key>>
 
 export function inferdiHono<

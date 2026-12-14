@@ -96,6 +96,8 @@ const container = new Container()
 
 Les consommateurs de `mailer` voient désormais `Mailer`, et non `SendGridMailer`.
 
+InferDI passe toujours un résolveur, même si la fabrique ignore cet argument. Avec l’inférence de types, une fabrique surchargée doit avoir une signature qui accepte ce résolveur. Le résultat réunit les types de retour des surcharges applicables et peut être `unknown` si l’analyse atteint sa limite. Si tu précises le type du service, TypeScript peut accepter la fabrique via une autre surcharge, par exemple une surcharge sans argument. Utilise une fonction à signature unique comme `resolver => buildMailer(resolver)` pour que TypeScript vérifie l’appel réel.
+
 ## Choisir le contrat des promesses
 
 Une promesse renvoyée par `registerFactory` est la valeur du service elle-même : `.get()` renvoie `Promise<T>` et les fabriques dépendantes reçoivent cette même promesse. Réserve ce cas aux promesses qui appartiennent au graphe synchrone.

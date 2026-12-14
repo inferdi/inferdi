@@ -140,3 +140,7 @@ app.get('/events', (context) => {
 Si falla cualquiera de los hooks de preparación, el adaptador libera el scope antes de que la aplicación gestione el error, incluso con limpieza manual. Cada plugin ve su propio scope durante la preparación validada, aunque coincidan las claves. Las claves literales garantizan el scope y las dinámicas lo hacen opcional. Evita las claves reservadas del contexto de Elysia, así como `phase`, `error`, `__proto__`, `constructor` y `prototype`. Registra el plugin antes de un `onError` que devuelve una respuesta para que observe los errores de ruta que anulan el skip.
 
 Usa TypeScript 5.4 o posterior para la inferencia nativa de rutas de Elysia.
+
+En `createScope` y `setupScope` pueden faltar parámetros de ruta y ya puede haber valores predeterminados del esquema. En `setupValidatedScope`, acota los tipos de `body`, `query`, `params` y `headers` desde `unknown`. Un esquema puede sustituir campos enteros. AOT puede omitir el análisis de campos sin usar, incluidas las cookies. Las cabeceras originales están en `context.request.headers`.
+
+Con `aot: false`, Elysia 1.4.20 y 1.4.32 pueden ejecutar `onAfterResponse` mientras espera un `onError` asíncrono. El ámbito puede estar cerrado al reanudarse. Usa AOT o copia los datos necesarios antes de `await`.

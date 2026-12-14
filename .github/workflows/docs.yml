@@ -5,9 +5,15 @@ on:
     branches: [main]
     paths:
       - 'apps/docs/**'
+      - 'examples/**'
+      - 'MANIFESTO.md'
+      - '.github/workflows/docs.yml'
   pull_request:
     paths:
       - 'apps/docs/**'
+      - 'examples/**'
+      - 'MANIFESTO.md'
+      - '.github/workflows/docs.yml'
   workflow_dispatch:
 
 concurrency:
@@ -23,6 +29,9 @@ jobs:
       pages: write
     steps:
       - uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # v6.0.2
+        with:
+          # VitePress uses per-file commit history for sitemap lastmod.
+          fetch-depth: 0
 
       - run: corepack enable
 

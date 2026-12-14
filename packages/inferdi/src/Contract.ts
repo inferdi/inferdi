@@ -63,7 +63,9 @@ export type AsyncLazy<T> = { readonly get: () => Promise<T> }
 export type Lifetime = 'singleton' | 'scoped' | 'transient'
 
 interface ServiceSpec<V, L extends Lifetime> {
+  /** The service type produced by the registration. */
   readonly type: V
+  /** The lifetime of the registration. */
   readonly lifetime: L
 }
 
@@ -95,7 +97,7 @@ interface ServiceSpec<V, L extends Lifetime> {
  */
 export interface Spec<V, L extends Lifetime = 'singleton'>
   extends ServiceSpec<V, L> {
-  // Keep mixed registrations structurally distinct from a synchronous entry
+  /** Discriminant for synchronous registrations. */
   readonly async: false
 }
 
@@ -117,6 +119,7 @@ export interface AsyncSpec<
   V,
   L extends Lifetime = 'singleton'
 > extends ServiceSpec<V, L> {
+  /** Discriminant for declarative asynchronous registrations. */
   readonly async: true
 }
 
@@ -150,7 +153,9 @@ export interface AsyncSpec<
  */
 export interface LazySpec<V, TargetLifetime extends Lifetime>
   extends Spec<Lazy<V>, 'transient'> {
+  /** The lifetime of the target reached through the lazy wrapper. */
   readonly lazyOf: TargetLifetime
+  /** Type marker for a managed synchronous companion. */
   readonly [lazyMode]: 'sync'
 }
 
@@ -178,7 +183,9 @@ export interface LazySpec<V, TargetLifetime extends Lifetime>
  */
 export interface AsyncLazySpec<V, TargetLifetime extends Lifetime>
   extends Spec<AsyncLazy<V>, 'transient'> {
+  /** The lifetime of the target reached through the lazy wrapper. */
   readonly lazyOf: TargetLifetime
+  /** Type marker for a managed asynchronous companion. */
   readonly [lazyMode]: 'async'
 }
 
@@ -946,7 +953,13 @@ export type ModuleContainer<T extends DependenciesMap, InScope extends boolean =
   } & OverrideRestrictions<T>
 
 interface Overrides<T extends DependenciesMap, InScope extends boolean> extends OverrideRestrictions<T> {
-  /** Replaces a registration in this scope before resolving its consumers. */
+  /**
+   * Replaces a registration in this scope before resolving its consumers.
+   *
+   * @param key - The registration to override.
+   * @param value - The externally owned replacement value.
+   * @returns The same container.
+   */
   override<K extends Exclude<RegistrationKeys<T>, BlockedOverrideKeys<T>>>(
     this: GraphReceiver<T, true, InScope, true>,
     key: K & ([InScope] extends [true] ? unknown : 'scoped' extends T[K]['lifetime'] ? never : unknown),
@@ -954,6 +967,12 @@ interface Overrides<T extends DependenciesMap, InScope extends boolean> extends 
   ): this
 }
 
+/**
+ * A container with runtime DI diagnostics and test overrides.
+ *
+ * @template T - The registered dependency graph.
+ * @template InScope - Whether this container is a child scope.
+ */
 export type DevelopmentContainer<
   T extends DependenciesMap = Record<never, never>,
   InScope extends boolean = boolean
@@ -996,7 +1015,7 @@ interface ReadonlyFactoryReader<T extends DependenciesMap, InScope extends boole
 
 // The singleton dependency projection already contains only root-safe entries.
 type FactoryReader<T extends DependenciesMap, L extends Lifetime, InScope extends boolean> =
-  ReadonlyFactoryReader<T, 'singleton' extends L ? true : L extends 'scoped' ? true : InScope>
+  ReadonlyFactoryReader<AllowedDeps<T, L>, 'singleton' extends L ? true : L extends 'scoped' ? true : InScope>
 
 // Named modules can publish wider read types. Preserve input write types and
 // erase the override capability of service outputs whose exact types are hidden.
@@ -1106,6 +1125,37 @@ type FactoryValues<F, Args> =
     ? SignatureLimit extends FactorySignatures<F> ? unknown
       : MatchingFactorySignature<FactorySignatures<F>, Args>[1]
     : never
+
+type SelectedReader<T extends DependenciesMap, L extends Lifetime, D extends readonly PropertyKey[]> =
+  FactoryResolver<FactorySelection<AllowedDeps<T, L>, D>>
+
+// With one call signature the preceding signature is the sentinel, even
+// for generic functions. Only overloads need the full signature walk.
+type Overloaded<F> = F extends unknown
+  ? EndSignature & F extends {
+      (this: infer Receiver, ...args: infer Args): unknown
+      (...args: never[]): unknown
+    }
+    ? [Receiver, Args] extends [typeof factorySignatureEnd, [typeof factorySignatureEnd]] ? never : F
+    : never
+  : never
+
+// A standalone callback may ignore the reader. Overloads must describe
+// the actual one-argument call, including when a zero-argument overload exists.
+type SyncFactory<R, V, F> = F & ((this: void, c: R) => V | (
+  [Overloaded<F>] extends [never] ? never : unknown
+)) & ([InvalidFactory<Overloaded<F>, [R]>] extends [never] ? unknown : never)
+
+type SyncFactoryValue<R, V, F> = [Overloaded<F>] extends [never] ? V
+  : F extends (...args: never[]) => infer Result
+    ? [Overloaded<F>] extends [never] ? Result : FactoryValues<F, [R]>
+    : V
+
+type FactoryValue<T extends DependenciesMap, L extends Lifetime, InScope extends boolean, V, F> =
+  SyncFactoryValue<FactoryReader<T, L, InScope>, V, F>
+
+type SelectedValue<T extends DependenciesMap, L extends Lifetime, D extends readonly PropertyKey[], V, F> =
+  SyncFactoryValue<SelectedReader<T, L, D>, V, F>
 
 type InvalidFactory<F, Args> = F extends unknown ? InvalidFactoryArgs<FactorySignatures<F>, Args> : never
 
@@ -1515,12 +1565,15 @@ export declare class Container<
   Testing extends boolean = false,
   InScope extends boolean = boolean
 > {
+  /** Type marker indicating whether this container is a child scope. */
   readonly [scopeContext]: InScope
+  /** Type marker preserving the exact graph on method receivers. */
   readonly [receiverGraph]: (graph: T) => T
 
   /** Type-only: keeps `T` invariant in published declarations. */
   protected readonly graphVariance?: (graph: T, fullAccess: FullAccess) => [T, FullAccess]
 
+  /** Creates an empty root container. */
   public constructor(...args:
     [T] extends [never] ? [unavailable: never]
       : [KeysOfUnion<T>] extends [never]
@@ -1537,6 +1590,9 @@ export declare class Container<
    * The declaration is type-only: it does not register values or mutate this
    * container. Call {@link Container.createScope} with any required subset to
    * make those inputs and their dependent services ready in the new child.
+   *
+   * @template Inputs - The keys and value types available for child scopes.
+   * @returns The same container typed with the declared inputs.
    *
    * @example
    * ```ts
@@ -1677,95 +1733,144 @@ export declare class Container<
    */
   public registerFactory<
     const K extends string | symbol,
-    V
+    V,
+    F = unknown
   >(
     this: GraphReceiver<T, FullAccess, InScope, Testing>,
     key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
-    factory: (this: void, c: FactoryReader<AllowedDeps<T, 'singleton'>, 'singleton', InScope>) => V,
+    factory: SyncFactory<FactoryReader<T, 'singleton', InScope>, V, F>,
     lifetime?: undefined
-  ): BuilderResult<AddRegistration<T, K, Spec<V, 'singleton'>>, FullAccess, Testing, InScope>
-
-  public registerFactory<
-    const K extends string | symbol,
-    V,
-    const L extends Lifetime | undefined
-  >(
-    this: GraphReceiver<T, FullAccess, InScope, Testing>,
-    key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
-    factory: (this: void, c: FactoryReader<AllowedDeps<T, DefaultLifetime<L>>, DefaultLifetime<L>, InScope>) => V,
-    lifetime: L
-  ): BuilderResult<AddRegistration<T, K, Spec<V, DefaultLifetime<L>>>, FullAccess, Testing, InScope>
-
-  public registerFactory<
-    const K extends string | symbol,
-    V,
-    const L extends Lifetime | undefined,
-    const LK extends string | symbol
-  >(
-    this: GraphReceiver<T, FullAccess, InScope, Testing>,
-    key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
-    factory: (this: void, c: FactoryReader<AllowedDeps<T, DefaultLifetime<L>>, DefaultLifetime<L>, InScope>) => V,
-    lifetime: L,
-    lazyKey: LK & NoKeyOverlap<LK, OccupiedKeys<T> | K>
   ): BuilderResult<
-    AddRegistrationWithLazy<T, K, Spec<V, DefaultLifetime<L>>, LK, LazySpec<V, DefaultLifetime<L>>>,
+    AddRegistration<T, K, Spec<FactoryValue<T, 'singleton', InScope, V, F>, 'singleton'>>,
     FullAccess, Testing, InScope
   >
 
-  public registerFactory<
-    const K extends string | symbol,
-    V,
-    const D extends readonly FactoryDependencyKeys<T, 'singleton'>[]
-  >(
-    this: GraphReceiver<T, FullAccess, InScope, Testing>,
-    key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
-    factory: (
-      this: void,
-      c: FactoryResolver<
-        FactorySelection<AllowedDeps<T, 'singleton'>, D>
-      >
-    ) => V,
-    deps: D,
-    lifetime?: undefined,
-    ...check: FactoryDependenciesCheck<T, D>
-  ): BuilderResult<
-    AddRegistration<T, K, WithDependencies<Spec<V, 'singleton'>, T, D>>, FullAccess, Testing, InScope
-  >
-
+  /**
+   * Registers a synchronous factory with an explicit lifetime.
+   *
+   * @param key - The registration key.
+   * @param factory - The function that creates the service.
+   * @param lifetime - The service lifetime, defaulting to singleton.
+   * @returns The same container typed with the new registrations.
+   */
   public registerFactory<
     const K extends string | symbol,
     V,
     const L extends Lifetime | undefined,
-    const D extends readonly FactoryDependencyKeys<T, DefaultLifetime<L>>[]
+    F = unknown
   >(
     this: GraphReceiver<T, FullAccess, InScope, Testing>,
     key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
-    factory: (
-      this: void,
-      c: FactoryResolver<FactorySelection<AllowedDeps<T, DefaultLifetime<L>>, D>>
-    ) => V,
-    deps: D,
-    lifetime: L,
-    ...check: FactoryDependenciesCheck<T, D>
+    factory: SyncFactory<FactoryReader<T, DefaultLifetime<L>, InScope>, V, F>,
+    lifetime: L
   ): BuilderResult<
-    AddRegistration<T, K, WithDependencies<Spec<V, DefaultLifetime<L>>, T, D>>, FullAccess, Testing, InScope
+    AddRegistration<T, K, Spec<FactoryValue<T, DefaultLifetime<L>, InScope, V, F>, DefaultLifetime<L>>>,
+    FullAccess, Testing, InScope
   >
 
+  /**
+   * Registers a synchronous factory and a managed lazy companion.
+   *
+   * @param key - The registration key.
+   * @param factory - The function that creates the service.
+   * @param lifetime - The service lifetime, defaulting to singleton.
+   * @param lazyKey - The key for the managed lazy companion.
+   * @returns The same container typed with the new registrations.
+   */
   public registerFactory<
     const K extends string | symbol,
     V,
     const L extends Lifetime | undefined,
     const LK extends string | symbol,
-    const D extends readonly FactoryDependencyKeys<T, DefaultLifetime<L>>[]
+    F = unknown
   >(
     this: GraphReceiver<T, FullAccess, InScope, Testing>,
     key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
-    factory: (
-      this: void,
-      c: FactoryResolver<
-        FactorySelection<AllowedDeps<T, DefaultLifetime<L>>, D>
-      >
-    ) => V,
+    factory: SyncFactory<FactoryReader<T, DefaultLifetime<L>, InScope>, V, F>,
+    lifetime: L,
+    lazyKey: LK & NoKeyOverlap<LK, OccupiedKeys<T> | K>
+  ): BuilderResult<
+    AddRegistrationWithLazy<
+      T, K, Spec<FactoryValue<T, DefaultLifetime<L>, InScope, V, F>, DefaultLifetime<L>>,
+      LK, LazySpec<FactoryValue<T, DefaultLifetime<L>, InScope, V, F>, DefaultLifetime<L>>
+    >,
+    FullAccess, Testing, InScope
+  >
+
+  /**
+   * Registers a singleton factory with declared dependency keys.
+   *
+   * @param key - The registration key.
+   * @param factory - The function that creates the service.
+   * @param deps - The dependency keys available to the factory.
+   * @param lifetime - The service lifetime, defaulting to singleton.
+   * @returns The same container typed with the new registrations.
+   */
+  public registerFactory<
+    const K extends string | symbol,
+    V,
+    const D extends readonly FactoryDependencyKeys<T, 'singleton'>[],
+    F = unknown
+  >(
+    this: GraphReceiver<T, FullAccess, InScope, Testing>,
+    key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
+    factory: SyncFactory<SelectedReader<T, 'singleton', D>, V, F>,
+    deps: D,
+    lifetime?: undefined,
+    ...check: FactoryDependenciesCheck<T, D>
+  ): BuilderResult<
+    AddRegistration<T, K, WithDependencies<Spec<SelectedValue<T, 'singleton', D, V, F>, 'singleton'>, T, D>>,
+    FullAccess, Testing, InScope
+  >
+
+  /**
+   * Registers a synchronous factory with declared dependencies and an explicit lifetime.
+   *
+   * @param key - The registration key.
+   * @param factory - The function that creates the service.
+   * @param deps - The dependency keys available to the factory.
+   * @param lifetime - The service lifetime, defaulting to singleton.
+   * @returns The same container typed with the new registrations.
+   */
+  public registerFactory<
+    const K extends string | symbol,
+    V,
+    const L extends Lifetime | undefined,
+    const D extends readonly FactoryDependencyKeys<T, DefaultLifetime<L>>[],
+    F = unknown
+  >(
+    this: GraphReceiver<T, FullAccess, InScope, Testing>,
+    key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
+    factory: SyncFactory<SelectedReader<T, DefaultLifetime<L>, D>, V, F>,
+    deps: D,
+    lifetime: L,
+    ...check: FactoryDependenciesCheck<T, D>
+  ): BuilderResult<
+    AddRegistration<T, K, WithDependencies<Spec<SelectedValue<T, DefaultLifetime<L>, D, V, F>, DefaultLifetime<L>>, T, D>>,
+    FullAccess, Testing, InScope
+  >
+
+  /**
+   * Registers a synchronous factory with declared dependencies and a managed lazy companion.
+   *
+   * @param key - The registration key.
+   * @param factory - The function that creates the service.
+   * @param deps - The dependency keys available to the factory.
+   * @param lifetime - The service lifetime, defaulting to singleton.
+   * @param lazyKey - The key for the managed lazy companion.
+   * @returns The same container typed with the new registrations.
+   */
+  public registerFactory<
+    const K extends string | symbol,
+    V,
+    const L extends Lifetime | undefined,
+    const LK extends string | symbol,
+    const D extends readonly FactoryDependencyKeys<T, DefaultLifetime<L>>[],
+    F = unknown
+  >(
+    this: GraphReceiver<T, FullAccess, InScope, Testing>,
+    key: K & NoKeyOverlap<K, OccupiedKeys<T>>,
+    factory: SyncFactory<SelectedReader<T, DefaultLifetime<L>, D>, V, F>,
     deps: D,
     lifetime: L,
     lazyKey: LK & NoKeyOverlap<LK, OccupiedKeys<T> | K>,
@@ -1774,9 +1879,9 @@ export declare class Container<
     AddRegistrationWithLazy<
       T,
       K,
-      WithDependencies<Spec<V, DefaultLifetime<L>>, T, D>,
+      WithDependencies<Spec<SelectedValue<T, DefaultLifetime<L>, D, V, F>, DefaultLifetime<L>>, T, D>,
       LK,
-      WithDependencies<LazySpec<V, DefaultLifetime<L>>, T, D>
+      WithDependencies<LazySpec<SelectedValue<T, DefaultLifetime<L>, D, V, F>, DefaultLifetime<L>>, T, D>
     >,
     FullAccess, Testing, InScope
   >
@@ -1879,10 +1984,22 @@ export declare class Container<
     this: GraphReceiver<T, FullAccess, InScope, Testing>,
     fn: M & ModuleSignatureCheck<M> & ModuleParameterCheck<M, InScope> & ModuleUseCheck<T, M>
   ): BuilderResult<ApplyModule<T, M>, FullAccess, Testing, InScope>
+  /**
+   * Applies a module with an explicitly typed view.
+   *
+   * @param fn - The module callback.
+   * @returns The same container typed with the module outputs.
+   */
   public use<M extends (this: void, c: never) => ModuleResult>(
     this: GraphReceiver<T, FullAccess, InScope, Testing>,
     fn: M & ModuleSignatureCheck<M> & ModuleParameterCheck<M, InScope> & ModuleUseCheck<T, M>
   ): BuilderResult<ApplyModule<T, M>, FullAccess, Testing, InScope>
+  /**
+   * Applies a module with explicit requirements and output types.
+   *
+   * @param fn - The module matching the specified graph contract.
+   * @returns The same container typed with the module outputs.
+   */
   public use<
     Requirements extends DependenciesMap,
     Provides extends DependenciesMap,
@@ -1925,6 +2042,12 @@ export declare class Container<
       [P in K]: InputValues<T>[P]
     }
   ): BuilderResult<ProvideScopeInputs<T, Inputs & Record<K, unknown>>, FullAccess, Testing, true>
+  /**
+   * Opens a child scope and supplies a subset of its missing inputs.
+   *
+   * @param inputs - The externally owned input values to supply.
+   * @returns The new child scope with the supplied inputs available.
+   */
   public createScope<const Inputs extends object & Partial<InputValues<T>>>(
     this: GraphReceiver<T, FullAccess, InScope, Testing>,
     inputs: Inputs & NoExtraKeys<NoInference<Inputs>, MissingInputKeys<T>>,
@@ -1932,6 +2055,11 @@ export declare class Container<
       ? []
       : [invalidInputValues: never]
   ): BuilderResult<ProvideScopeInputs<T, Inputs>, FullAccess, Testing, true>
+  /**
+   * Opens a child scope with the parent's registrations and inputs.
+   *
+   * @returns The new child scope.
+   */
   public createScope(this: GraphReceiver<T, FullAccess, InScope, Testing>): BuilderResult<T, FullAccess, Testing, true>
 
   /**
@@ -1960,6 +2088,9 @@ export declare class Container<
    * converted into rejections. Promise-valued sync services follow ordinary
    * JavaScript await semantics at this top-level boundary.
    *
+   * @param key - The ready registration key to resolve.
+   * @returns A Promise for the resolved service.
+   *
    * @example
    * ```ts
    * const c = new Container()
@@ -1977,17 +2108,30 @@ export declare class Container<
    * Reports whether a runtime registration is visible in this container or an
    * ancestor. A disposed container reports false for every key. TypeScript keys,
    * readiness and async mode follow the container's declared graph.
+   *
+   * @param key - The registration key to check.
+   * @returns Whether the key has a visible registration.
    */
   public has(this: Receiver<FullAccess>, key: string | symbol): boolean
 
   /** Whether this container has been disposed. */
   public get disposed(): boolean
 
-  /** Disposes cached instances owned by this container in reverse creation order. */
+  /**
+   * Disposes cached instances owned by this container in reverse creation order.
+   *
+   * @returns A Promise that settles when teardown finishes.
+   */
   public dispose(this: Receiver): Promise<void>
 
+  /**
+   * Disposes this container through the asynchronous disposal protocol.
+   *
+   * @returns A Promise that settles when teardown finishes.
+   */
   public [Symbol.asyncDispose](this: Receiver): Promise<void>
 
+  /** Disposes this container through the synchronous disposal protocol. */
   public [Symbol.dispose](this: Receiver): void
 }
 
@@ -1999,6 +2143,7 @@ export declare class Container<
 export namespace Container {
   /** Type metadata for a published service whose override type was erased. */
   export interface ReadOnlyModuleOutput {
+    /** Type marker for an output with erased override capabilities. */
     readonly [erasedOverride]?: never
   }
 

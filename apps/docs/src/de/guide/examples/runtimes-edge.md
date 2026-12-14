@@ -1,3 +1,7 @@
+---
+description: "Nutze InferDI für Request-Scopes in Node.js, Bun, Deno, Cloudflare Workers, Vercel Edge und Supabase. Die Beispiele zeigen, wann Ressourcen freigegeben werden."
+---
+
 # Laufzeit- und Edge-Plattformen
 
 Die Beispiele halten den Root auf Modulebene und erstellen einen Scope je Anfrage. Handler, die die gesamte Operation abdecken, können `await using` nutzen; bei Streaming oder Hintergrundarbeit muss die Freigabe bis zu deren Abschluss warten.

@@ -1,3 +1,7 @@
+---
+description: "TypeScript 向け InferDI のコア API リファレンスです。サービスの登録と解決、スコープの作成、モジュールの合成、リソースの破棄に使うメソッドを確認できます。"
+---
+
 # API サマリー
 
 このページでは、公開されているコア API をまとめています。正確なジェネリック定義については、パッケージの README と TypeScript の型宣言を参照してください。
@@ -63,10 +67,12 @@ npm では、ローダーが `development` 条件を有効にすると `@inferdi
 | メソッド                                       | callback の入力                  | グラフ内の型                           | 解決方法                 |
 |--------------------------------------------|-------------------------------|----------------------------------|----------------------|
 | `registerClass`                            | `deps` に対応するコンストラクター引数        | `Spec` または伝播した `AsyncSpec`       | `get` または `getAsync` |
-| `registerFactory(key, factory, ...)`       | ライフタイムで絞ったコンテナ                | `Spec<ReturnType>`               | `get`                |
+| `registerFactory(key, factory, ...)`       | ライフタイムで絞り込まれた読み取り専用リゾルバー                | ファクトリーの結果の `Spec`               | `get`                |
 | `registerFactory(key, factory, deps, ...)` | `deps` だけを持つ resolver         | 入力要件付き `Spec`                    | `get`                |
 | `registerAsyncFactory`                     | 位置引数。宣言的 async 依存関係は await 済み | `AsyncSpec<Awaited<ReturnType>>` | `getAsync`           |
 | `registerValue`                            | なし                            | 外部所有の singleton `Spec`           | `get`                |
+
+結果の型推論に使うオーバーロードと、サービス型を明示した場合の検証については、[ファクトリー](../core/factories)を参照してください。
 
 `registerClass`、`registerFactory`、`registerAsyncFactory` は `singleton`、`scoped`、`transient` のライフタイムを受け付けます。`registerFactory` でコンパニオンを作る場合は、`'singleton'` を含めライフタイムを明示します。`registerValue` は常にシングルトンで、外部が所有します。
 

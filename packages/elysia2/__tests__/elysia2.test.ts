@@ -705,3 +705,16 @@ it.each([false, true])('hands off the factory result without a setup hook (async
   owned!.dispose()
   expect(dispose).toHaveBeenCalledOnce()
 })
+
+it('allows Standard Schema to replace entire input fields before derive', async () => {
+  const seen: unknown[] = []
+  const schema = {'~standard': {version: 1, vendor: 'test', validate: () => ({value: null})}} as const
+  const app = new Elysia().use(inferdiElysia({
+    container: structuralRoot(),
+    setupScope(_scope, {headers, query, params}) {
+      seen.push(headers, query, params)
+    }
+  })).get('/:id', {params: schema, headers: schema, query: schema}, () => 'ok')
+  expect((await app.handle(request('/x?id=x', {headers: {id: 'x'}}))).status).toBe(200)
+  expect(seen).toEqual([null, null, null])
+})

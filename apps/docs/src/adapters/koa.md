@@ -127,3 +127,5 @@ An observed downstream error overrides skip when automatic disposal is enabled. 
 A single `skipInferdiDispose(ctx)` call applies to every InferDI middleware instance on that request, including instances with different state keys. Application code must dispose every retained scope.
 
 Cleanup hooks that share a key run serially with their own scope visible until they settle. The previously visible value is restored after cleanup. For dynamic keys, check the optional slot before resolving services. Declare the application state with the scope helper when using Koa’s permissive default index type.
+
+Synchronous cleanup hooks run in the response event. A borrowed slot is restored immediately unless a hook returns a Promise.

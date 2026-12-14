@@ -68,6 +68,8 @@ Ocultar contenido con React `Activity` desconecta Effects y termina la managed g
 
 Los managed Effects no se ejecutan en el servidor. `ScopeProvider` muestra solo su fallback en el servidor y durante el primer hydration render, y crea el scope después del client commit.
 
+Una copia superficial conserva la función `useContainer` y el orden de limpieza. Los ámbitos hijos gestionados terminan antes que el padre. Con un `Provider` externo, la responsabilidad sigue siendo de quien lo invoca.
+
 ## Errores
 
 Los errores de la fábrica llegan al Error Boundary más cercano. Los errores de liberación llegan al callback síncrono `onDisposeError` o a `console.error`. Para iniciar telemetría asíncrona, usa `void reportCleanupError(error)` dentro del callback.

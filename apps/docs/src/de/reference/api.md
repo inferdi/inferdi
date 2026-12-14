@@ -1,3 +1,7 @@
+---
+description: "API-Referenz für den InferDI-Kern in TypeScript. Finde Methoden zum Registrieren und Auflösen von Diensten, Erstellen von Scopes und Freigeben von Ressourcen."
+---
+
 # API-Übersicht
 
 Diese Seite fasst die öffentliche Kern-API zusammen. Die exakten generischen Definitionen stehen in der Paket-README und den TypeScript-Deklarationen.
@@ -63,10 +67,12 @@ Mit `@inferdi/inferdi/production` und `@inferdi/inferdi/development` lässt sich
 | Methode | Callback-Eingabe | Graphentyp | Auflösung |
 |---|---|---|---|
 | `registerClass` | Konstruktorargumente aus `deps` | `Spec` oder propagierter `AsyncSpec` | `get` oder `getAsync` |
-| `registerFactory(key, factory, ...)` | nach Lebensdauer gefilterter Container | `Spec<ReturnType>` | `get` |
+| `registerFactory(key, factory, ...)` | schreibgeschützter, nach Lebensdauer gefilterter Resolver | `Spec` des Factory-Ergebnisses | `get` |
 | `registerFactory(key, factory, deps, ...)` | auf `deps` beschränkter Resolver | `Spec` mit Anforderungen | `get` |
 | `registerAsyncFactory` | positionsgebundene Werte; deklarative Async-Abhängigkeiten werden abgewartet | `AsyncSpec<Awaited<ReturnType>>` | `getAsync` |
 | `registerValue` | keine | extern verwalteter Singleton-`Spec` | `get` |
+
+Unter [Factories](../core/factories) steht, welche Überladungen zum abgeleiteten Ergebnis beitragen und wie explizite Servicetypen die Prüfung beeinflussen.
 
 `registerClass`, `registerFactory` und `registerAsyncFactory` akzeptieren `singleton`, `scoped` und `transient`. Ein Begleiter von `registerFactory` erfordert eine explizite Lebensdauer, auch bei `'singleton'`. `registerValue` ist stets Singleton und bleibt extern verwaltet.
 

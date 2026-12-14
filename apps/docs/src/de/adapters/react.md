@@ -68,6 +68,8 @@ Das Verbergen über React `Activity` trennt Effects und beendet die verwaltete G
 
 Verwaltete Effects laufen auf dem Server nicht. `ScopeProvider` zeigt serverseitig und beim ersten Hydrationsrender den Fallback und erstellt den Scope erst nach dem Client-Commit.
 
+Eine flache Kopie der Bindung behält dieselbe Funktion `useContainer` und die Freigabereihenfolge. Verwaltete Kinder werden vor dem Eltern-Scope freigegeben. Bei einem externen `Provider` bleibt der Aufrufer verantwortlich.
+
 ## Fehler
 
 Factory-Fehler erreichen die nächste Error Boundary. Freigabefehler gehen an den synchronen Callback `onDisposeError` oder an `console.error`. Asynchrone Telemetrie lässt sich im Callback mit `void reportCleanupError(error)` starten.

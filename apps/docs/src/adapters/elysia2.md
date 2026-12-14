@@ -7,7 +7,7 @@
 Requires InferDI `^7.0.0`, the exact peer `elysia@2.0.0-rc.7`, and TypeScript 5.7+. The minimum Node.js version is 22.18. For a Node HTTP server, use the tested `@elysia/node@2.0.0-rc.2` adapter. The plugin was also tested on Bun 1.4.5.
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
 # For a Node HTTP server
 pnpm add @elysia/node@2.0.0-rc.2
 ```
@@ -19,6 +19,8 @@ Register routes after `.use(inferdiElysia(...))`. In this example the route vali
 <<< ../../snippets/elysia2.ts#request-scope
 
 `createScope(parent, context)` supplies the declared input from the request header. The callbacks receive the general Elysia request context. Elysia infers the types of the route’s schema in the handler, including `body.quantity`. The handler’s `di.scope` is the exact instance returned by `createScope`, with the scoped service prepared in `setupScope`. The separate `setupValidatedScope` hook belongs to the Elysia 1 adapter.
+
+The plugin runs after validation. A schema can replace an entire field, so narrow `body`, `query`, `params` and `headers` from `unknown` in scope hooks. Route handlers keep the inferred schema types.
 
 ## Root-only mode and custom keys
 

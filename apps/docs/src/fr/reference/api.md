@@ -1,3 +1,7 @@
+---
+description: "Consulte l’API du cœur d’InferDI pour TypeScript. Retrouve les méthodes pour enregistrer et résoudre des services, créer des scopes et libérer des ressources."
+---
+
 # Résumé de l’API
 
 Cette page résume l’API publique du cœur. Les définitions génériques exactes figurent dans le README du paquet et les déclarations TypeScript.
@@ -63,10 +67,12 @@ Sélectionne explicitement le runtime avec `@inferdi/inferdi/production` ou `@in
 | Méthode | Entrée du callback | Type du graphe | Résolution |
 |---|---|---|---|
 | `registerClass` | arguments du constructeur issus de `deps` | `Spec` ou `AsyncSpec` propagé | `get` ou `getAsync` |
-| `registerFactory(key, factory, ...)` | conteneur filtré par durée de vie | `Spec<ReturnType>` | `get` |
+| `registerFactory(key, factory, ...)` | résolveur en lecture seule filtré par durée de vie | `Spec` du résultat de la fabrique | `get` |
 | `registerFactory(key, factory, deps, ...)` | résolveur limité à `deps` | `Spec` avec exigences | `get` |
 | `registerAsyncFactory` | valeurs positionnelles ; attente des dépendances asynchrones déclaratives | `AsyncSpec<Awaited<ReturnType>>` | `getAsync` |
 | `registerValue` | aucune | `Spec` singleton appartenant à l’appelant | `get` |
+
+[Fabriques](../core/factories) explique quelles surcharges contribuent au résultat inféré et comment un type de service explicite modifie la vérification.
 
 `registerClass`, `registerFactory` et `registerAsyncFactory` acceptent `singleton`, `scoped` et `transient`. Un compagnon de `registerFactory` exige une durée de vie explicite, y compris `'singleton'`. `registerValue` est toujours singleton et reste externe au conteneur.
 

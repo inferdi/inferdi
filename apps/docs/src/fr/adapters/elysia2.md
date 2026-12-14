@@ -7,7 +7,7 @@
 L’adaptateur requiert InferDI `^7.0.0`, la version exacte `elysia@2.0.0-rc.7` comme dépendance pair et TypeScript 5.7 ou ultérieur. La version minimale de Node.js est 22.18. Pour un serveur HTTP sous Node, utilise l’adaptateur testé `@elysia/node@2.0.0-rc.2`. Le plugin a également été testé avec Bun 1.4.5.
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
 # Pour un serveur HTTP sous Node
 pnpm add @elysia/node@2.0.0-rc.2
 ```
@@ -19,6 +19,8 @@ Enregistre les routes après `.use(inferdiElysia(...))`. Dans cet exemple, la ro
 <<< ../../../snippets/elysia2.ts#request-scope
 
 `createScope(parent, context)` fournit l’entrée déclarée à partir de l’en-tête de la requête. Les fonctions de création et d’initialisation reçoivent le contexte de requête général d’Elysia. Les types du schéma de la route, dont celui de `body.quantity`, sont inférés dans le gestionnaire. Son `di.scope` est l’instance exacte renvoyée par `createScope`, avec le service préparé dans `setupScope`. Le hook distinct `setupValidatedScope` appartient à l’adaptateur pour Elysia 1.
+
+Le plugin intervient après validation. Un schéma peut remplacer un champ entier. Affinez les types de `body`, `query`, `params` et `headers` à partir de `unknown` dans les hooks. Les gestionnaires de route conservent les types déduits du schéma.
 
 ## Mode racine et clés personnalisées
 

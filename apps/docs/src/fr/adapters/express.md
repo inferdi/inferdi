@@ -113,3 +113,5 @@ Contrairement aux autres adaptateurs, Express ne peut pas forcer de façon fiabl
 Un appel à `skipInferdiDispose(req)` s’applique à toutes les instances du middleware InferDI sur cette requête. L’application doit conserver et libérer chaque scope ; `req.di` expose celui assigné par le dernier middleware.
 
 En cas d’échec de la préparation, Express restaure la valeur précédente de `req.di`. Les signaux de routage sont transformés en `Error` et la valeur initiale est conservée dans `cause`. Les hooks de libération qui partagent `req.di` s’exécutent en série. Chacun voit son propre scope jusqu’à sa fin.
+
+Les hooks synchrones de libération s’exécutent pendant l’événement de réponse. La valeur précédente est rétablie immédiatement sauf si un hook renvoie une Promise.

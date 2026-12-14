@@ -1,3 +1,7 @@
+---
+description: "Crea scopes por petición con InferDI en Node.js, Bun, Deno, Cloudflare Workers, Vercel Edge y Supabase. Aprende cuándo liberar los recursos."
+---
+
 # Runtimes y plataformas edge
 
 Los ejemplos de runtime usan una raíz a nivel de módulo y crean un scope por petición. Los manejadores acotados pueden usar `await using`; el trabajo en streaming o en segundo plano debe liberarse una vez que ese trabajo termine.

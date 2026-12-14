@@ -72,13 +72,56 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
   createScope(): Scope
 }
 
+// TS matches overloads from the end. Pad short lists for TS 5.2 and
+// require a marker before the three signatures supported by core.
+declare const marker: unique symbol
+type Padding = {
+  (this: typeof marker, input: 1): void
+  (this: typeof marker, input: 2): void
+  (this: typeof marker, input: 3): void
+}
+
+// Keep an invalid branch visible in unions. Only the last signature may
+// accept zero arguments. Otherwise the application must choose a factory.
+type ScopeResult<F> = [F] extends [never] ? false : F extends unknown
+  ? Padding & F extends {
+      (this: infer First, ...args: never[]): unknown
+      (...args: infer A): unknown
+      (...args: infer B): unknown
+      (...args: infer C): infer S extends InferdiScope
+    }
+    ? [First] extends [typeof marker]
+      ? [] extends A | B ? false
+        : [] extends C ? [S] extends [never] ? false : S
+          : false
+      : false
+    : false
+  : never
+
+// A supplied callback can also have an unrelated last overload. Capture
+// the inferred function before contextual typing erases the other signatures.
+type Overloaded<F> = F extends unknown
+  ? Padding & F extends {
+      (this: infer Previous, ...args: never[]): unknown
+      (...args: never[]): unknown
+    }
+    ? [Previous] extends [typeof marker] ? never : F
+    : never
+  : never
+
+type FactoryCheck<F> = {readonly createScope?: F} &
+  ([Overloaded<F>] extends [never] ? unknown : {readonly createScope: never})
+
+type IsDefaultScope<Root extends InferdiRoot, Scope> =
+  [ScopeResult<Root['createScope']>] extends [Scope] ? true : false
+
 /**
  * Extracts the request-scope type created by a root container.
  *
  * @template Root - A structural root container with `createScope()`.
  */
 export type InferdiScopeOf<Root extends InferdiRoot> =
-  ReturnType<Root['createScope']>
+  ScopeResult<Root['createScope']> extends infer S ? S extends InferdiScope ? S : InferdiScope : never
 
 type CreateScope<Root, Scope> = (
   root: Root,
@@ -95,6 +138,13 @@ type CreateScope<Root, Scope> = (
 export type InferdiExpressOptions<
   Root extends InferdiRoot,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+> = RequestOptions<Root, Scope> & (IsDefaultScope<Root, Scope> extends true ? unknown : {
+  readonly createScope: CreateScope<Root, Scope>
+})
+
+type RequestOptions<
+  Root extends InferdiRoot,
+  Scope extends InferdiScope
 > = {
   /** The root container. It is never disposed by this middleware. */
   readonly container: Root
@@ -137,9 +187,7 @@ export type InferdiExpressOptions<
     req: Request,
     res: Response
   ) => MaybePromise<void>
-} & (InferdiScopeOf<Root> extends Scope ? unknown : {
-  readonly createScope: CreateScope<Root, Scope>
-})
+}
 
 type RequestWithDi<Scope extends InferdiScope> = Request & {
   di: Scope
@@ -338,46 +386,33 @@ function activate<Scope extends InferdiScope>(
 
   let disposed = false
 
-  const cleanupWithPolicy = async (force: boolean): Promise<void> => {
+  const cleanupWithPolicy = (force: boolean): void | PromiseLike<void> => {
     const errors: unknown[] = []
-    let shouldDispose = force || autoDispose !== false
-
-    if (!force && typeof autoDispose === 'function') {
-      try {
-        const autoDisposeResult = autoDispose(req, res)
-        shouldDispose = isPromiseLike(autoDisposeResult)
-          ? await autoDisposeResult !== false
-          : autoDisposeResult !== false
-      } catch (error) {
-        shouldDispose = true
-        const handling = handleDisposeError(
-          error,
-          req,
-          res,
-          onDisposeError,
-          errors
-        )
-        if (isPromiseLike(handling)) {
-          await handling
-        }
-      }
+    function finish() {
+      logCleanupErrors(errors)
     }
 
-    if (shouldDispose) {
-      const disposing = disposeWithErrors(
-        scope,
-        req,
-        res,
-        disposeScope,
-        onDisposeError,
-        errors
-      )
-      if (isPromiseLike(disposing)) {
-        await disposing
-      }
+    function dispose(allowed: boolean): void | PromiseLike<void> {
+      if (allowed === false) return
+      const result = disposeWithErrors(scope, req, res, disposeScope, onDisposeError, errors)
+      if (isPromiseLike(result)) return result.then(finish)
+      finish()
     }
 
-    logCleanupErrors(errors)
+    function failed(error: unknown): void | PromiseLike<void> {
+      const result = handleDisposeError(error, req, res, onDisposeError, errors)
+      return isPromiseLike(result) ? result.then(() => dispose(true)) : dispose(true)
+    }
+
+    if (force || typeof autoDispose !== 'function') return dispose(true)
+    let decision: MaybePromise<boolean>
+    try {
+      decision = autoDispose(req, res)
+      if (isPromiseLike(decision)) return decision.then(dispose, failed)
+    } catch (error) {
+      return failed(error)
+    }
+    return dispose(decision)
   }
 
   const fire = (force: boolean): void => {
@@ -554,6 +589,18 @@ export function skipInferdiDispose(req: Request): void {
   skippedRequests.add(req)
 }
 
+// A required factory supplies the scope directly. Keep the zero-argument
+// compatibility check for omitted and optional factories in the next overload.
+export function inferdiExpress<
+  Root extends InferdiRoot,
+  Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
+>(
+  options: FactoryCheck<Factory> & RequestOptions<Root, Scope> & {
+    readonly createScope: CreateScope<Root, Scope>
+  }
+): RequestHandler
+
 /**
  * Creates Express middleware that opens one InferDI request scope per request
  * and exposes it as `req.di`.
@@ -564,8 +611,16 @@ export function skipInferdiDispose(req: Request): void {
 export function inferdiExpress<
   Root extends InferdiRoot,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
 >(
-  options: InferdiExpressOptions<Root, Scope>
+  options: FactoryCheck<Factory> & InferdiExpressOptions<Root, Scope>
+): RequestHandler
+export function inferdiExpress<
+  Root extends InferdiRoot,
+  Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
+>(
+  options: FactoryCheck<Factory> & InferdiExpressOptions<Root, Scope>
 ): RequestHandler {
   const root = options.container
   const createScope = options.createScope

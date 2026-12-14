@@ -140,3 +140,7 @@ app.get('/events', (context) => {
 どちらのセットアップフックでも失敗した場合は、手動破棄の設定にかかわらず、アプリのエラー処理より先にスコープが破棄されます。検証後のセットアップでは、同じキーでも各プラグインが自身のスコープを参照します。リテラルキーではスコープが保証され、動的キーではオプショナルになります。Elysia の予約フィールドと `phase`、`error`、`__proto__`、`constructor`、`prototype` はキーに使わないでください。スキップを無効にするルートエラーを検出できるよう、レスポンスを返す `onError` より先にプラグインを登録してください。
 
 Elysia のネイティブなルート型推論には TypeScript 5.4 以降を使用してください。
+
+`createScope` と `setupScope` ではルートパラメータが存在しない場合やスキーマの既定値が設定済みの場合があります。`setupValidatedScope` では `body`、`query`、`params`、`headers` を `unknown` から絞り込んでください。スキーマはフィールド全体を置換できます。AOT は Cookie など未使用のデータの解析を省略できます。元のヘッダーは `context.request.headers` から取得できます。
+
+`aot: false` の Elysia 1.4.20 と 1.4.32 では、非同期の `onError` が待機中に `onAfterResponse` が実行され、再開時にはスコープが閉じている場合があります。AOT を使うか、必要なデータを `await` の前にコピーしてください。

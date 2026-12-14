@@ -1,3 +1,7 @@
+---
+description: "Lies die Entwurfsprinzipien von InferDI. Erfahre, wie TypeScript Abhängigkeitsgraphen prüft und wie der Container Scopes und Lebensdauern verwaltet."
+---
+
 # InferDI-Manifest
 
 <!-- Preserve fragments from the previous manifesto. -->

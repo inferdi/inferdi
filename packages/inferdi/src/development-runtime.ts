@@ -2,7 +2,7 @@ import {snapshotDependencyKeys} from './dependency-keys.ts'
 import {disposalPromise} from './disposal-promise.ts'
 import {asyncDispose, dispose} from './disposal-symbols.ts'
 import {
-  markExternalPreflightValue, nativeThen, observeAbortedPreflight, observePromiseRejection, type PreflightValues
+  markExternalPreflightValue, nativeThen, abortPreflight, observePromiseRejection, type PreflightValues
 } from './promise-observation.ts'
 import {claimOwnership, inheritOwnership, keepExternal, ownershipOf} from './resource-ownership.ts'
 import {ScopeClaims, type ConsumerInfo, type DependencyReads} from './scope-claims.ts'
@@ -604,8 +604,7 @@ export class Container {
         values.push(this.#get(keys[i]!, true, 'dependency #' + (i + 1), 'async dependency preflight', i, plannedAsync, values))
       }
     } catch (error) {
-      observeAbortedPreflight(values, keys)
-      throw error
+      return abortPreflight(error, values, keys)
     }
 
     const details: WaitDetails = {step: resolution.step, requests: [], incoming: [], omitted: false}
@@ -631,7 +630,7 @@ export class Container {
     }
     const fail = (error: unknown): never => {
       wait.dependencies.length = 0
-      throw error
+      return abortPreflight(error, values, keys, undefined, undefined, asyncPlan)
     }
     const join = (
       index: number, fulfilled: (value: unknown) => void, rejected: (error: unknown) => void
@@ -652,16 +651,10 @@ export class Container {
     } else if (typeof asyncPlan === 'number') {
       const index = asyncPlan
       // Keep assignment and invocation in separate reactions.
-      promise = join(index, (value) => {
-        try {
-          assign(index, value)
-        } catch (error) {
-          fail(error)
-        }
-      }, error => {
+      promise = join(index, value => assign(index, value), error => {
         noteFailure(index)
         throw error
-      }).then(run)
+      }).then(run, fail)
     } else {
       // Preserve Promise.all(...).then(...) scheduling and join every input.
       promise = new Promise<void>((resolve, reject) => {
@@ -1320,7 +1313,9 @@ export class Container {
         }
 
         const step = this.#step(key, operation, edge, reg.info, reg.kind === 'transient' ? undefined : target.#scope)
-        const cycle = resolving.find(entry => entry.key === key && entry.owner === target)
+        // Deferred producers still track lifetime and reads. Only preflight
+        // recurses synchronously. Promise adoption is checked by followWait.
+        const cycle = resolving.find(entry => entry.key === key && entry.owner === target && entry.wait === undefined)
         if (cycle !== undefined) {
           const cyclePath = stepPath(step)
           throw diagnostic('SYNC_CYCLE',

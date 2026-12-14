@@ -1,6 +1,6 @@
 {
   "name": "@inferdi/elysia2",
-  "version": "7.0.0",
+  "version": "7.0.1",
   "description": "Elysia 2 request-scope plugin for InferDI.",
   "keywords": [
     "typescript",

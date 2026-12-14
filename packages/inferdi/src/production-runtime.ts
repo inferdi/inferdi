@@ -2,7 +2,7 @@ import {snapshotDependencyKeys} from './dependency-keys.ts'
 import {disposalPromise} from './disposal-promise.ts'
 import {asyncDispose, dispose} from './disposal-symbols.ts'
 import {
-  markExternalPreflightValue, observeAbortedPreflight, observePromiseRejection, type PreflightValues
+  markExternalPreflightValue, abortPreflight, observePromiseRejection, type PreflightValues
 } from './promise-observation.ts'
 import type {Lifetime} from './Contract.ts'
 
@@ -225,7 +225,7 @@ export class Container {
       else if (registration === undefined) unbound = addPosition(unbound, i)
       else if (classifyAsync && registration.async) asyncPlan = addPosition(asyncPlan, i)
     }
-    const fn = (c: Container) => c.#resolveAsyncDependencies(keys, asyncPlan, invoke, kind, registeredValues, unbound)
+    const fn = this.#asyncResolver(keys, asyncPlan, invoke, kind, registeredValues, unbound)
     this.regs.set(key, {kind, fn, async: true})
     if (lazyKey !== undefined) this.#registerLazy(key, lazyKey, true)
     return this
@@ -258,65 +258,67 @@ export class Container {
     return plan
   }
 
-  #resolveAsyncDependencies(
+  #asyncResolver(
     keys: readonly Key[],
     asyncPlan: DependencyPositions,
     invoke: (args: unknown[]) => unknown,
     lifetime: Lifetime,
     registeredValues: DependencyPositions,
     unbound: DependencyPositions
-  ): Promise<unknown> {
-    const values: PreflightValues = []
-    // Inputs are immutable until teardown. Keep the keys for the failure path.
-    const inputs = unbound === undefined ? undefined : this.scopeInputs?.keys
-    try {
-      if (unbound !== undefined && this.#hasLateDependencies(keys, unbound, inputs)) {
-        this.#readLateDependencies(values, keys, unbound, inputs)
-      } else {
-        for (let i = 0; i < keys.length; i++) {
-          values.push(this.get(keys[i]!))
+  ): (c: Container) => Promise<unknown> {
+    const allAsync = (typeof asyncPlan === 'number' ? 1 : asyncPlan?.length) === keys.length
+    return c => {
+      const values: PreflightValues = []
+      // Inputs are immutable until teardown. Keep the keys for the failure path.
+      const inputs = unbound === undefined ? undefined : c.scopeInputs?.keys
+      try {
+        if (unbound !== undefined && c.#hasLateDependencies(keys, unbound, inputs)) {
+          c.#readLateDependencies(values, keys, unbound, inputs)
+        } else {
+          for (let i = 0; i < keys.length; i++) {
+            values.push(c.get(keys[i]!))
+          }
         }
+      } catch (error) {
+        return abortPreflight(error, values, keys, registeredValues, inputs)
       }
-    } catch (error) {
-      observeAbortedPreflight(values, keys, registeredValues, inputs)
-      throw error
-    }
 
-    const run = lifetime === 'transient'
-      ? () => invoke(values)
-      : () => this.#invokeDeferred(invoke, values)
-    if (asyncPlan === undefined) return Promise.resolve().then(run)
+      const run = lifetime === 'transient'
+        ? () => invoke(values)
+        : () => c.#invokeDeferred(invoke, values)
+      if (asyncPlan === undefined) return Promise.resolve().then(run)
 
-    if (typeof asyncPlan === 'number') {
-      const index = asyncPlan
-
-      /* Keep two reactions: combining assignment and invoke changes observable microtask order */
-      return Promise.resolve(values[index])
-        .then((value) => {
-          values[index] = value
-        })
-        .then(run)
-    }
-
-    /* Keep invocation in a separate reaction to preserve Promise.all(...).then(...) ordering */
-    return new Promise<void>((resolve, reject) => {
-      let remaining = asyncPlan.length
-
-      for (let i = 0; i < asyncPlan.length; i++) {
-        const index = asyncPlan[i]!
-
-        void Promise.resolve(values[index]).then(
-          (value) => {
-            values[index] = value
-
-            if (--remaining === 0) {
-              resolve()
-            }
-          },
-          reject
-        )
+      // Only mixed tuples can strand sync Promise values on a failed join.
+      const fail = allAsync
+        ? undefined
+        : (error: unknown): never => abortPreflight(error, values, keys, registeredValues, inputs, asyncPlan)
+      if (typeof asyncPlan === 'number') {
+        /* Keep two reactions: combining assignment and invoke changes observable microtask order */
+        return Promise.resolve(values[asyncPlan])
+          .then((value) => {
+            values[asyncPlan] = value
+          })
+          .then(run, fail)
       }
-    }).then(run)
+
+      /* Keep invocation in a separate reaction to preserve Promise.all(...).then(...) ordering */
+      return new Promise<void>((resolve, reject) => {
+        let remaining = asyncPlan.length
+
+        for (const index of asyncPlan) {
+          void Promise.resolve(values[index]).then(
+            (value) => {
+              values[index] = value
+
+              if (--remaining === 0) {
+                resolve()
+              }
+            },
+            reject
+          )
+        }
+      }).then(run, fail)
+    }
   }
 
   #hasLateDependencies(keys: readonly Key[], unbound: number | readonly number[], inputs: readonly Key[] | undefined): boolean {

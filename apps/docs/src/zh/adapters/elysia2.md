@@ -7,7 +7,7 @@
 需要 InferDI `^7.0.0`、精确版本的 peer 依赖 `elysia@2.0.0-rc.7` 和 TypeScript 5.7 或更高版本。Node.js 最低版本为 22.18。运行 Node HTTP 服务器时，使用经过测试的 `@elysia/node@2.0.0-rc.2`。插件也在 Bun 1.4.5 上通过了测试。
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
 # Node HTTP 服务器
 pnpm add @elysia/node@2.0.0-rc.2
 ```
@@ -19,6 +19,8 @@ pnpm add @elysia/node@2.0.0-rc.2
 <<< ../../../snippets/elysia2.ts#request-scope
 
 `createScope(parent, context)` 从请求头读取已声明的作用域输入。回调接收 Elysia 的通用请求上下文。Elysia 在路由处理器中根据该路由的 schema 推断类型，包括 `body.quantity`。处理器的 `di.scope` 就是 `createScope` 返回的实例，作用域服务已由 `setupScope` 初始化。独立的 `setupValidatedScope` 钩子属于 Elysia 1 适配器。
+
+插件在验证后运行。模式可以替换整个字段，因此请在作用域钩子中将 `body`、`query`、`params` 和 `headers` 从 `unknown` 收窄。路由处理函数保留模式推断的类型。
 
 ## 仅根容器模式与自定义键
 

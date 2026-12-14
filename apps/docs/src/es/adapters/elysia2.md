@@ -7,7 +7,7 @@
 Requiere InferDI `^7.0.0`, la versión exacta `elysia@2.0.0-rc.7` como dependencia peer y TypeScript 5.7 o posterior. La versión mínima de Node.js es 22.18. Para un servidor HTTP en Node, usa `@elysia/node@2.0.0-rc.2`, que es la versión probada. El plugin también se probó en Bun 1.4.5.
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
 # Para un servidor HTTP en Node
 pnpm add @elysia/node@2.0.0-rc.2
 ```
@@ -19,6 +19,8 @@ Registra las rutas después de `.use(inferdiElysia(...))`. En este ejemplo, la r
 <<< ../../../snippets/elysia2.ts#request-scope
 
 `createScope(parent, context)` obtiene de la cabecera el valor de la entrada declarada. Los callbacks reciben el contexto general de petición de Elysia. Elysia infiere los tipos del esquema de la ruta en el handler, incluido `body.quantity`. El valor de `di.scope` es la misma instancia devuelta por `createScope`, con el servicio preparado en `setupScope`. El hook separado `setupValidatedScope` pertenece al adaptador para Elysia 1.
+
+El plugin se ejecuta tras la validación. Un esquema puede sustituir campos enteros. Acota los tipos de `body`, `query`, `params` y `headers` desde `unknown` en los hooks. Los manejadores de ruta conservan los tipos inferidos del esquema.
 
 ## Modo raíz y claves personalizadas
 

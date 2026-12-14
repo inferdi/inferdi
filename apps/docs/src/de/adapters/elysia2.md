@@ -1,3 +1,7 @@
+---
+description: "Integriere InferDI mit Elysia 2.0.0-rc.7. Erstelle nach der Eingabevalidierung einen Request-Scope und gib ihn über den defer-Hook frei."
+---
+
 # Elysia-2-Adapter
 
 `@inferdi/elysia2` bindet InferDI an Elysia `2.0.0-rc.7` an. Das Plugin erstellt nach der Eingabevalidierung einen Request-Scope, stellt ihn als `di.scope` bereit und gibt ihn über Elysias `defer`-Hook frei. Für Elysia `^1.4.20` gibt es den [Elysia-1-Adapter (`@inferdi/elysia`)](./elysia).
@@ -7,7 +11,7 @@
 Erforderlich sind InferDI `^7.0.0`, die exakte Peer-Version `elysia@2.0.0-rc.7` und TypeScript ab 5.7. Die Mindestversion von Node.js ist 22.18. Verwende für einen Node-HTTP-Server die getestete Version `@elysia/node@2.0.0-rc.2`. Das Plugin wurde auch mit Bun 1.4.5 getestet.
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
 # Für einen Node-HTTP-Server
 pnpm add @elysia/node@2.0.0-rc.2
 ```
@@ -19,6 +23,8 @@ Registriere die Routen nach `.use(inferdiElysia(...))`. In diesem Beispiel valid
 <<< ../../../snippets/elysia2.ts#request-scope
 
 `createScope(parent, context)` liest den Wert für die deklarierte Eingabe aus dem Request-Header. Die Callbacks erhalten den allgemeinen Elysia-Request-Kontext. Elysia leitet die Typen des Routenschemas im Handler ab, darunter den Typ für `body.quantity`. `di.scope` ist im Handler genau die von `createScope` zurückgegebene Instanz mit dem in `setupScope` vorbereiteten Dienst. Der separate Hook `setupValidatedScope` gehört zum Elysia-1-Adapter.
+
+Das Plugin läuft nach der Validierung. Ein Schema kann ganze Felder ersetzen. Grenzen Sie daher in Scope-Hooks die Typen von `body`, `query`, `params` und `headers` ausgehend von `unknown` ein. Routenhandler behalten die abgeleiteten Schematypen.
 
 ## Root-only-Modus und eigene Schlüssel
 

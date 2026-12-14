@@ -1,3 +1,7 @@
+---
+description: "Découvre les principes d’InferDI. TypeScript vérifie les graphes de dépendances et le conteneur gère les scopes et la durée de vie des services."
+---
+
 # Manifeste d’InferDI
 
 <!-- Preserve fragments from the previous manifesto. -->

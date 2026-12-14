@@ -127,3 +127,5 @@ Un error posterior que el adaptador observe anula el skip si está activa la lib
 Una llamada a `skipInferdiDispose(ctx)` se aplica a todas las instancias del middleware InferDI de esa petición, incluidas las que usan distintas claves de estado. La aplicación debe liberar cada scope retenido.
 
 Los hooks de limpieza que comparten una clave se ejecutan en serie. Cada hook ve su propio scope hasta que termina y luego se restaura el valor anterior. Con claves dinámicas, comprueba que el scope exista antes de resolver servicios.
+
+Los hooks síncronos de limpieza se ejecutan en el evento de respuesta. El valor anterior se restaura de inmediato salvo que un hook devuelva una Promise.

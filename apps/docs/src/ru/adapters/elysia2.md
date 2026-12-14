@@ -7,7 +7,7 @@
 Требуются InferDI `^7.0.0`, точная версия peer-зависимости `elysia@2.0.0-rc.7` и TypeScript 5.7 или новее. Минимальная версия Node.js — 22.18. Для HTTP-сервера на Node используйте проверенный адаптер `@elysia/node@2.0.0-rc.2`. Плагин также проверен на Bun 1.4.5.
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.0 @inferdi/elysia2@^7.0.0 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
 # Для HTTP-сервера на Node
 pnpm add @elysia/node@2.0.0-rc.2
 ```
@@ -19,6 +19,8 @@ pnpm add @elysia/node@2.0.0-rc.2
 <<< ../../../snippets/elysia2.ts#request-scope
 
 `createScope(parent, context)` берёт значение объявленного входа из заголовка запроса. Колбэки получают общий контекст запроса Elysia. Типы конкретной схемы, включая `body.quantity`, Elysia выводит в обработчике. Через `di.scope` обработчик получает тот же экземпляр, который вернул `createScope`, с сервисом, подготовленным в `setupScope`. Отдельный хук `setupValidatedScope` относится к адаптеру Elysia 1.
+
+Плагин запускается после валидации. Схема может заменить поле целиком, поэтому в хуках сузьте типы `body`, `query`, `params` и `headers` из `unknown`. В обработчиках маршрута сохраняется вывод типов по схеме.
 
 ## Корневой контейнер и собственный ключ
 

@@ -1,3 +1,7 @@
+---
+description: "InferDI の設計原則を紹介します。TypeScript が依存グラフを検証する仕組みと、コンテナーがスコープやサービスのライフサイクルを管理する方法を説明します。"
+---
+
 # InferDI マニフェスト
 
 <!-- Preserve fragments from the previous manifesto. -->

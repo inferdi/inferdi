@@ -1,4 +1,5 @@
 import http from 'node:http'
+import {PassThrough} from 'node:stream'
 import type {AddressInfo} from 'node:net'
 import Fastify, {
   type FastifyBaseLogger,
@@ -1855,4 +1856,289 @@ describe('@inferdi/fastify client abort', () => {
     release()
     await app.close()
   })
+})
+
+describe('Fastify response ownership', () => {
+  it.each([false, true])('stops after disconnect in an earlier onRequest (custom %s)', async custom => {
+    const app = Fastify()
+    const entered = deferred()
+    const closed = deferred()
+    const root = new TestRoot()
+    const handler = vi.fn(async () => 'ok')
+    app.addHook('onRequest', async (_request, reply) => {
+      reply.raw.once('close', () => closed.resolve())
+      entered.resolve()
+      await closed.promise
+    })
+    app.register(createInferdiFastifyPlugin({
+      container: root,
+      ...(custom ? {setupScope() {}} : {})
+    }))
+    app.get('/', handler)
+    const port = await listenOn(app)
+    const client = http.get({host: '127.0.0.1', port, agent: false})
+    client.on('error', () => {})
+    await entered.promise
+    client.destroy()
+    await closed.promise
+    await app.close()
+    expect(handler).not.toHaveBeenCalled()
+    expect(root.scopes).toHaveLength(0)
+  })
+
+  // With the root externally owned, observe Fastify's own shutdown boundary.
+  it('cannot distinguish interrupted and pending inherited onResponse hooks at close', async () => {
+    const app = Fastify()
+    const root = new TestRoot()
+    const resume = deferred()
+    const passed = deferred()
+    const finished: Promise<void>[] = []
+    const onError = vi.fn(async () => {})
+    const later: string[] = []
+    app.addHook('onError', onError)
+    app.addHook('onRequest', async (_request, reply) => {
+      finished.push(new Promise<void>((resolve, reject) => reply.then(resolve, reject)))
+      finished.push(new Promise<void>((resolve, reject) => reply.raw.once('close', () => {
+        if (reply.raw.writableFinished) resolve()
+        else reject(new Error('unexpected disconnect'))
+      })))
+    })
+    app.addHook('onResponse', async request => {
+      if (request.url === '/failed') throw new Error('early hook')
+      await resume.promise
+    })
+    await app.register(async child => {
+      await child.register(inferdiFastify, {container: root})
+      child.get('/:case', {
+        onResponse: async request => {
+          later.push(request.url)
+          passed.resolve()
+        }
+      }, async () => 'ok')
+    })
+    const port = await listenOn(app)
+    for (const path of ['/failed', '/pending']) {
+      expect(await (await fetch(`http://127.0.0.1:${port}${path}`)).text()).toBe('ok')
+    }
+    await Promise.all(finished)
+    await app.close()
+    expect(onError).not.toHaveBeenCalled()
+    expect(later).toEqual([])
+    expect(root.scopes.map(scope => scope.disposeCalls)).toEqual([0, 0])
+    resume.resolve()
+    await passed.promise
+    expect(later).toEqual(['/pending'])
+    expect(root.scopes.map(scope => scope.disposeCalls)).toEqual([0, 1])
+    await root.scopes[0]?.dispose()
+  })
+
+  it.each(['response', 'setup', 'dispose'] as const)('drains pending %s work before root disposal', async phase => {
+    const events: string[] = []
+    const app = Fastify()
+    const gate = deferred()
+    const entered = deferred()
+    const closing = deferred()
+    const closed = deferred()
+    const root = {
+      createScope() {
+        return {
+          async dispose() {
+            if (phase === 'dispose') {
+              entered.resolve()
+              await gate.promise
+            }
+            events.push('child')
+            throw new Error('dispose failed')
+          }
+        }
+      },
+      dispose() { events.push('root') }
+    }
+    app.addHook('onResponse', async () => {
+      if (phase === 'response') {
+        entered.resolve()
+        await gate.promise
+        events.push('hook')
+      }
+    })
+    await app.register(createInferdiFastifyPlugin({
+      container: root,
+      disposeRootOnClose: true,
+      setupScope(_scope, _request, reply) {
+        reply.raw.once('close', () => closed.resolve())
+        if (phase === 'setup') {
+          reply.send('ok')
+          entered.resolve()
+          return gate.promise
+        }
+      },
+      onDisposeError() { events.push('reported') }
+    }))
+    app.addHook('onClose', async () => { closing.resolve() })
+    app.get('/', async () => 'ok')
+    const port = await listenOn(app)
+    await (await fetch(`http://127.0.0.1:${port}/`)).text()
+    await Promise.all([closed.promise, entered.promise])
+    const shutdown = app.close()
+    await closing.promise
+    await new Promise<void>(resolve => setImmediate(resolve))
+    const before = events.slice()
+    gate.resolve()
+    await shutdown
+    expect(before).toEqual([])
+    expect(events).toEqual([...(phase === 'response' ? ['hook'] : []), 'child', 'reported', 'root'])
+  })
+})
+
+it('preserves fastify-plugin metadata and releases before a failing child hook', async () => {
+  const app = Fastify()
+  const root = new TestRoot()
+  const observed: number[] = []
+  for (const plugin of [inferdiFastify, createInferdiFastifyPlugin({container: root})]) {
+    expect(Reflect.get(plugin, Symbol.for('skip-override'))).toBe(true)
+    expect(Reflect.get(plugin, Symbol.for('plugin-meta'))).toEqual({name: '@inferdi/fastify', fastify: '5.x'})
+  }
+  app.register(inferdiFastify, {container: root})
+  app.register(async child => {
+    child.addHook('onResponse', async () => {
+      observed.push(root.scopes[0]!.disposeCalls)
+      throw new Error('child hook')
+    })
+    child.get('/', async () => 'ok')
+  })
+  const port = await listenOn(app)
+  expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe('ok')
+  await app.close()
+  expect(observed).toEqual([1])
+})
+
+it.each(['skip', 'disabled', 'predicate'] as const)('does not drain manually owned scopes (%s)', async mode => {
+  const app = Fastify()
+  const root = new TestRoot()
+  const requests: RequestWithScope[] = []
+  app.register(createInferdiFastifyPlugin({
+    container: root,
+    disposeRootOnClose: true,
+    autoDispose: mode === 'disabled' ? false : mode === 'predicate' ? async () => false : true
+  }))
+  app.get('/', async request => {
+    requests.push(request as RequestWithScope)
+    if (mode === 'skip') skipInferdiDispose(request)
+    return 'ok'
+  })
+  const port = await listenOn(app)
+  await Promise.all(Array.from({length: 4}, async () => {
+    expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe('ok')
+  }))
+  await app.close()
+  expect(root.disposeCalls).toBe(1)
+  expect(new Set(requests.map(request => request.di)).size).toBe(4)
+  for (const {di} of requests) {
+    expect(di?.disposeCalls).toBe(0)
+    await di?.dispose()
+  }
+})
+
+it.each([ProductionContainer, DevelopmentContainer])('drains initialization after disconnect before closing root', async Container => {
+  const app = Fastify()
+  const events: string[] = []
+  const started = deferred()
+  const gate = deferred()
+  const closed = deferred()
+  const closing = deferred()
+  const root = new Container()
+    .registerFactory('singleton', () => ({dispose() { events.push('root') }}), 'singleton')
+    .registerAsyncFactory('pending', async () => {
+      started.resolve()
+      await gate.promise
+      return {dispose() { events.push('request') }}
+    }, [], 'scoped')
+  root.get('singleton')
+  const setupScope = vi.fn()
+  await app.register(createInferdiFastifyPlugin({
+    container: root,
+    disposeRootOnClose: true,
+    autoDispose: false,
+    async createScope(parent, _request, reply) {
+      reply.raw.once('close', () => closed.resolve())
+      const scope = parent.createScope()
+      void scope.getAsync('pending')
+      await closed.promise
+      return scope
+    },
+    setupScope
+  }))
+  app.addHook('onClose', async () => { closing.resolve() })
+  app.get('/', async () => 'ok')
+  const port = await listenOn(app)
+  const client = http.get({host: '127.0.0.1', port, agent: false})
+  client.on('error', () => {})
+  await started.promise
+  client.destroy()
+  await closed.promise
+  const shutdown = app.close()
+  await closing.promise
+  await new Promise<void>(resolve => setImmediate(resolve))
+  expect(events).toEqual([])
+  gate.resolve()
+  await shutdown
+  expect(setupScope).not.toHaveBeenCalled()
+  expect(events).toEqual(['request', 'root'])
+})
+
+it.each([undefined, null, false, 0])('preserves falsy shutdown failures as the cause (%s)', async failure => {
+  const app = Fastify()
+  app.register(createInferdiFastifyPlugin({
+    container: {
+      createScope() { return new TestScope() },
+      async dispose() { throw failure }
+    },
+    disposeRootOnClose: true
+  }))
+  await app.ready()
+  await expect(app.close()).rejects.toMatchObject({cause: failure})
+})
+
+it.each([false, true])('holds a streaming scope through the first chunk (disconnect %s)', async disconnect => {
+  const app = Fastify()
+  const root = new TestRoot()
+  const stream = new PassThrough()
+  app.register(inferdiFastify, {container: root, disposeRootOnClose: true})
+  app.get('/', async () => {
+    stream.write('first')
+    return stream
+  })
+  const port = await listenOn(app)
+  const response = await fetch(`http://127.0.0.1:${port}/`)
+  const reader = response.body!.getReader()
+  expect((await reader.read()).done).toBe(false)
+  expect(root.scopes[0]?.disposeCalls).toBe(0)
+  if (disconnect) await reader.cancel()
+  else {
+    stream.end()
+    expect((await reader.read()).done).toBe(true)
+  }
+  await app.close()
+  expect(root.scopes[0]?.disposeCalls).toBe(1)
+  expect(root.disposeCalls).toBe(1)
+})
+
+it('releases shutdown tracking for a successful skip even when an earlier onResponse stops the chain', async () => {
+  const app = Fastify()
+  const root = new TestRoot()
+  const closed = deferred()
+  app.addHook('onResponse', async () => { throw new Error('interrupted') })
+  app.register(inferdiFastify, {container: root, disposeRootOnClose: true})
+  app.get('/', async (request, reply) => {
+    reply.raw.once('close', () => closed.resolve())
+    skipInferdiDispose(request)
+    return 'ok'
+  })
+  const port = await listenOn(app)
+  expect(await (await fetch(`http://127.0.0.1:${port}/`)).text()).toBe('ok')
+  await closed.promise
+  await app.close()
+  expect(root.disposeCalls).toBe(1)
+  expect(root.scopes[0]?.disposeCalls).toBe(0)
+  await root.scopes[0]?.dispose()
 })

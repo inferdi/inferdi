@@ -1,3 +1,7 @@
+---
+description: "Conoce los principios de diseño de InferDI. TypeScript comprueba el grafo de dependencias y el contenedor gestiona los scopes y el ciclo de vida."
+---
+
 # Manifiesto de InferDI
 
 <!-- Preserve fragments from the previous manifesto. -->

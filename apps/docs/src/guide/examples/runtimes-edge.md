@@ -1,3 +1,7 @@
+---
+description: "Build request-scoped DI with InferDI on Node.js, Bun, Deno, Cloudflare Workers, Vercel Edge, and Supabase. See when each runtime can release resources."
+---
+
 # Runtimes and Edge Platforms
 
 Runtime examples use a module-level root and create one scope per request. Bounded handlers can use `await using`; streaming or background work should dispose after that work settles.

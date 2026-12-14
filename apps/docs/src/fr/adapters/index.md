@@ -20,12 +20,16 @@ React utilise le cycle de vie des composants. Son `Provider` externe ne libère 
 
 ## Contrat commun de cycle de vie
 
-En mode scoped, les requêtes HTTP suivent les mêmes étapes :
+En mode scoped, une requête suit généralement quatre étapes.
 
 1. **Crée** un scope à partir du conteneur racine (`createScope`, qui appelle `root.createScope()` par défaut). Elysia 2 le crée une fois les entrées validées.
 2. **Initialiser :** exécuter éventuellement `setupScope`, qui peut être asynchrone, avant les gestionnaires. Hono, Koa et Express renseignent le champ du contexte avant `setupScope`. Les deux adaptateurs Elysia exposent le scope après `setupScope`. Elysia 1 exécute ce hook avant la validation et Elysia 2 après. Fastify renseigne `request.di` une fois la configuration terminée et le rend temporairement accessible aux hooks de nettoyage si elle échoue.
 3. **Traite** la requête. Les routes utilisent le scope exposé. Les gestionnaires d’erreurs y ont accès lorsque le framework le leur fournit.
 4. **Libérer :** appeler `disposeScope`, par défaut `scope.dispose()`, au point de fin sûr du framework, sauf transfert de responsabilité.
+
+Le type par défaut correspond à `root.createScope()` sans entrée. Si les surcharges du conteneur sont ambiguës, précisez `createScope: root => root.createScope()` ou fournissez les entrées dans cette fonction. Dans les options nommées, `key` est obligatoire si son type exclut `di`. Encapsulez une fabrique surchargée dans un appel tel que `createScope: (root, ctx) => open(root, ctx)` avant de typer les options. L’annotation peut masquer les surcharges.
+
+Si la configuration dépend des entrées fournies par la fabrique, rendez `createScope` obligatoire dans les options transmises. Une fabrique facultative autorise l’appel de `root.createScope()` sans ces entrées.
 
 ### Options communes
 
@@ -50,7 +54,7 @@ En mode scoped, les requêtes HTTP suivent les mêmes étapes :
 
 | Adaptateur | Différence |
 |---|---|
-| Fastify | Libération dans `onResponse`, ou `reply.raw` `close` en cas d’abandon ; libération facultative de la racine via `disposeRootOnClose`. |
+| Fastify | Après l’envoi, la libération automatique exige que la chaîne atteigne le [hook `onResponse` d’InferDI](./fastify#response-hook-errors). Une interruption peut aussi bloquer la fermeture si la libération de la racine est activée. |
 | Hono | Libération après `await next()` ; les utilitaires de streaming peuvent revenir plus tôt, d’où le besoin fréquent de `skipInferdiDispose`. |
 | Koa | Attend `finish` ou `close` de la réponse Node ; les corps de flux ordinaires n’ont pas besoin de désactivation. |
 | Express | Ne détecte pas les erreurs de route traitées en aval ; une requête échouée ignorée reste sous la responsabilité de l’application. |

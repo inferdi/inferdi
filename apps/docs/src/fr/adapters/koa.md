@@ -127,3 +127,5 @@ Une erreur aval observée annule le skip lorsque la libération automatique est 
 Un seul appel à `skipInferdiDispose(ctx)` s’applique à toutes les instances du middleware InferDI sur cette requête, même avec des clés d’état différentes. L’application doit libérer chaque scope conservé.
 
 Les hooks de libération qui partagent une clé s’exécutent en série et chacun voit son propre scope jusqu’à sa fin. La valeur précédente est ensuite restaurée. Avec une clé dynamique, vérifiez que le scope existe avant de résoudre un service.
+
+Les hooks synchrones de libération s’exécutent pendant l’événement de réponse. La valeur précédente est rétablie immédiatement sauf si un hook renvoie une Promise.

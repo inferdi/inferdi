@@ -68,6 +68,8 @@ React `Activity` hiding disconnects Effects and ends the managed generation even
 
 Managed Effects do not run on the server. `ScopeProvider` renders its fallback on the server and during the first hydration render, then creates the scope after the client commit.
 
+A shallow copy of a binding retains the same `useContainer` function and participates in the same disposal order. Managed children finish cleanup before their parent. An external `Provider` leaves ownership with the caller.
+
 ## Errors
 
 A factory error reaches the nearest Error Boundary. Disposal failures go to the synchronous `onDisposeError` sink or to `console.error`. To start asynchronous telemetry, write `void reportCleanupError(error)` in the sink.

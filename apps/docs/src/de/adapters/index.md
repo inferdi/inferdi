@@ -20,12 +20,16 @@ React verwendet den Komponentenlebenszyklus. Ein externer `Provider` gibt seinen
 
 ## Gemeinsamer Lebenszyklusvertrag
 
-Im Scope-Modus durchlaufen HTTP-Anfragen dieselben Schritte:
+Im Scope-Modus durchläuft eine Anfrage normalerweise vier Schritte.
 
 1. **Erstelle** einen Scope aus dem Root-Container (`createScope`, standardmäßig `root.createScope()`). Elysia 2 erstellt ihn erst nach erfolgreicher Eingabevalidierung.
 2. **Einrichten:** Optionales, auch asynchrones `setupScope` führt zusätzliche Initialisierung vor den Handlern aus. Hono, Koa und Express setzen das Kontextfeld vor `setupScope`. Beide Elysia-Adapter stellen den Scope nach `setupScope` bereit. Elysia 1 führt das Setup vor der Validierung aus, Elysia 2 danach. Fastify setzt `request.di` nach erfolgreichem Setup und stellt den Scope bei einem Setup-Fehler vorübergehend für die Aufräum-Hooks bereit.
 3. **Verarbeite** die Anfrage. Routen-Handler verwenden den bereitgestellten Scope. Fehlerhandler können ihn verwenden, wenn das Framework ihn ihnen bereitstellt.
 4. **Freigeben:** Am sicheren Abschluss des Framework-Lebenszyklus wird `disposeScope` ausgeführt, standardmäßig `scope.dispose()`, sofern die Verantwortung nicht übertragen wurde.
+
+Der Standardtyp entspricht `root.createScope()` ohne Eingaben. Bei mehrdeutigen Überladungen eines strukturellen Containers hilft `createScope: root => root.createScope()`. Hier lassen sich auch Eingaben übergeben. Bei benannten Optionen ist `key` erforderlich, wenn sein Typ `di` ausschließt. Verwenden Sie für eine überladene Factory einen eindeutigen Aufruf wie `createScope: (root, ctx) => open(root, ctx)`, bevor Sie die Optionen typisieren. Eine Typangabe kann Überladungen verbergen.
+
+Wenn die Einrichtung Eingaben aus einer Factory benötigt, muss `createScope` in den übergebenen Optionen ein Pflichtfeld sein. Eine optionale Factory erlaubt den Aufruf von `root.createScope()` ohne diese Eingaben.
 
 ### Gemeinsame Optionen
 
@@ -50,7 +54,7 @@ Im Scope-Modus durchlaufen HTTP-Anfragen dieselben Schritte:
 
 | Adapter | Unterschied |
 |---|---|
-| Fastify | Freigabe in `onResponse`, bei Abbruch in `reply.raw` `close`; optionale Root-Freigabe durch `disposeRootOnClose`. |
+| Fastify | Nach dem Versand muss die Kette den [`onResponse`-Hook von InferDI](./fastify#response-hook-errors) erreichen. Ein Abbruch kann bei aktivierter Root-Freigabe auch das Herunterfahren blockieren. |
 | Hono | Freigabe nach `await next()`; Streaming-Helfer können früher zurückkehren, daher benötigen Streaming-Routen oft `skipInferdiDispose`. |
 | Koa | Wartet auf `finish` oder `close` der Node-Antwort; normale Stream-Bodies brauchen keinen Skip. |
 | Express | Erkennt behandelte nachgelagerte Routenfehler nicht; fehlgeschlagene übersprungene Requests bleiben anwendungseigen. |

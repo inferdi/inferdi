@@ -1,6 +1,6 @@
 # Fastify アダプター
 
-[`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) は Fastify v5 のプラグインです。スコープドモードでは、ルートを `app.di` として公開し、`onRequest` で 1 つのリクエストスコープを作成し、それを `request.di` として公開し、`onResponse` で破棄します。
+[`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) は Fastify v5 のプラグインです。スコープドモードでは、ルートを `app.di` として公開し、`onRequest` で 1 つのリクエストスコープを作成し、それを `request.di` として公開し、破棄用の `onResponse` フックを登録します。
 
 ## インストール
 
@@ -106,8 +106,20 @@ app.get('/health', async function () {
 - `request.di` は、セットアップが成功した後にのみ公開されます。
 - セットアップの失敗は、構築途中のスコープを破棄し、元のセットアップエラーのみを表面化します。
 - クリーンアップフックは、実行中に `request.di` を参照します。
-- 失敗したリクエストは `skipInferdiDispose` を無視し、`autoDispose` に従いつつ、それでもスコープを破棄します。
+- アダプターがリクエストのエラーを検出すると、`skipInferdiDispose` は無効になります。`autoDispose` は引き続き適用されます。
 - レスポンスが完了する前にクライアントが切断すると、ネイティブレスポンスの `close` イベントでクリーンアップします。セットアップ中なら、その終了後にルートへ渡さずスコープを破棄します。
 - ルートの破棄エラーは、`disposeRootOnClose` が有効な場合にのみ `fastify.close()` を通じて伝播します。
 
-`autoDispose: false` または述語が `false` を返す場合、レスポンス完了や接続中断の処理後も `request.di` は利用でき、アプリケーション側で保持したスコープを破棄できます。
+プラグインの開始時に接続が切れている場合、スコープは作成されません。`disposeRootOnClose: true` では作成、初期設定、エラー処理を含む自動解放が終わるまで終了処理が待機します。手動で管理するスコープの処理はルートを閉じる前に完了してください。
+
+### `onResponse` のエラーでスコープの破棄が止まるのを防ぐ {#response-hook-errors}
+
+先行する共有または継承された `onResponse` フックは処理を次に渡す必要があります。例外、Promise の拒否、`done(error)` によって破棄処理が実行されず、`disposeRootOnClose: true` の場合は `app.close()` が待ち続けることがあります。送信後に接続が閉じても、また `await reply` が完了しても、フックが終了したとは限りません。
+
+ログ出力の失敗も含め、各フック内でエラーを処理してください。非同期フックは正常に終了させます。コールバック形式では引数なしの `done()` を 1 回だけ呼び、非同期形式と併用しないでください。Fastify が破棄用のフックをスキップすると、先行するフックのエラーは `onDisposeError` に届きません。
+
+### 手動での破棄
+
+個別のリクエストが成功した場合に手動で破棄するには、送信前に `skipInferdiDispose(request)` を呼びます。引き渡し後にクライアントが切断してもこの指定は有効です。`autoDispose: false` では、各スコープが公開された時点でアプリが所有権を引き継ぎます。判定関数を使う場合は、関数が実行されて `false` を返したときに限り所有権が移ります。
+
+エラーや切断時も後続のフックに依存せず破棄できるようにし、最後の利用が終わったら `finally` で `await scope.dispose()` を 1 回実行します。サーバー終了後も処理が続く場合は `disposeRootOnClose: false` のまま、すべての子スコープの破棄が終わってからルートを破棄してください。

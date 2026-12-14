@@ -171,3 +171,43 @@ describe('@inferdi/express types', () => {
     expectTypeOf<InferdiScopeOf<typeof customRoot>>().toEqualTypeOf<CustomScope>()
   })
 })
+
+const inputs = new Container().declareScopeInputs<{name: string}>()
+const empty = inputs.createScope()
+const ready = inputs.createScope({name: 'ready'})
+declare const overloaded: {
+  createScope(): typeof empty
+  createScope(name: string): typeof ready
+}
+// @ts-expect-error The final overload cannot describe a no-argument call
+inferdiExpress({container: overloaded})
+inferdiExpress({container: overloaded, createScope: r => r.createScope(), setupScope(scope) {
+  expectTypeOf(scope).toEqualTypeOf<typeof empty>()
+}})
+inferdiExpress({container: overloaded, createScope: r => r.createScope('ok'), setupScope(scope) {
+  expectTypeOf(scope.get('name')).toEqualTypeOf<string>()
+}})
+
+declare function mixedCreator(parent: typeof inputs, context: unknown): typeof empty
+declare function mixedCreator(): typeof ready
+// @ts-expect-error The adapter passes the root and context
+inferdiExpress({container: inputs, createScope: mixedCreator})
+inferdiExpress({
+  container: inputs,
+  createScope: (parent, ctx) => mixedCreator(parent, ctx),
+  setupScope(scope) { expectTypeOf(scope).toEqualTypeOf<typeof empty>() }
+})
+
+// Optional factories still need a safe default, even through a spread.
+declare const optionalFactory: {container: typeof inputs, createScope?: () => typeof empty}
+inferdiExpress(optionalFactory)
+declare const optionalInput: {container: typeof inputs, createScope?: () => typeof ready}
+// @ts-expect-error The input may be missing at setup
+inferdiExpress({...optionalInput, setupScope(scope: typeof ready) { scope.get('name') }})
+
+// Preserve contextual typing when setup precedes a context-sensitive factory.
+inferdiExpress({
+  container: inputs,
+  setupScope(scope) { expectTypeOf(scope).toEqualTypeOf<typeof empty>() },
+  createScope: parent => parent.createScope()
+})

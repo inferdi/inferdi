@@ -96,6 +96,8 @@ const container = new Container()
 
 Los consumidores de `mailer` ven ahora `Mailer`, no `SendGridMailer`.
 
+InferDI siempre pasa un resolver, aunque la factoría ignore el argumento. Con inferencia de tipos, una factoría sobrecargada necesita una firma que acepte ese resolver. El resultado combina los tipos de retorno de las sobrecargas aplicables y puede ser `unknown` si el análisis alcanza su límite. Si indicas el tipo del servicio de forma explícita, TypeScript puede aceptar la factoría por otra sobrecarga, por ejemplo una sin argumentos. Usa una función con una sola firma, como `resolver => buildMailer(resolver)`, para que TypeScript compruebe la llamada real.
+
 ## Elegir el contrato de Promise
 
 Una Promise devuelta por `registerFactory` es el propio valor del servicio: `.get()` devuelve `Promise<T>` y las factorías dependientes reciben esa misma Promise. Usa esta forma solo cuando la Promise pertenezca al grafo síncrono.

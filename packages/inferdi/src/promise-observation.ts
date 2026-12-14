@@ -29,21 +29,32 @@ export function markExternalPreflightValue(values: PreflightValues | undefined, 
   else external.push(index)
 }
 
-/** Observe earlier initializations when a later synchronous lookup fails. */
-export function observeAbortedPreflight(
+function position(plan: number | readonly number[] | undefined, index: number) {
+  return typeof plan === 'number' ? plan : plan?.[index]
+}
+
+/** Observe undelivered results on failure. Joined positions already have handlers. */
+export function abortPreflight(
+  error: unknown,
   values: PreflightValues,
   keys: readonly (string | symbol)[],
   registeredValues?: number | readonly number[],
-  inputs?: readonly (string | symbol)[]
-): void {
+  inputs?: readonly (string | symbol)[],
+  joined?: number | readonly number[]
+): never {
   const external = values.external
   let next = 0
+  let asyncIndex = 0
   for (let i = 0; i < values.length; i++) {
-    if (i === (typeof external === 'number' ? external : external?.[next])) {
+    const observed = i === position(joined, asyncIndex)
+    if (observed) asyncIndex++
+    if (i === position(external, next)) {
       next++
       continue
     }
+    if (observed) continue
     const registeredValue = typeof registeredValues === 'number' ? i === registeredValues : registeredValues?.includes(i)
     if (!registeredValue && !inputs?.includes(keys[i]!)) observePromiseRejection(values[i])
   }
+  throw error
 }

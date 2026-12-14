@@ -328,3 +328,111 @@ describe('@inferdi/hono types', () => {
     })
   })
 })
+
+const inputs = new Container().declareScopeInputs<{name: string}>()
+const empty = inputs.createScope()
+const ready = inputs.createScope({name: 'ready'})
+declare const overloaded: {
+  createScope(): typeof empty
+  createScope(name: string): typeof ready
+}
+// @ts-expect-error The final overload cannot describe a no-argument call
+inferdiHono({container: overloaded})
+inferdiHono({container: overloaded, createScope: r => r.createScope(), setupScope(scope) {
+  expectTypeOf(scope).toEqualTypeOf<typeof empty>()
+}})
+inferdiHono({container: overloaded, createScope: r => r.createScope('ok'), setupScope(scope) {
+  expectTypeOf(scope.get('name')).toEqualTypeOf<string>()
+}})
+
+type Named = InferdiHonoOptions<typeof root, {}, 'custom'>
+const named: Named = {container: root, key: 'custom'}
+inferdiHono(named)
+// @ts-expect-error Omitting the key would install di instead of custom
+const missingKey: Named = {container: root}
+
+declare const overlap: {
+  createScope(): typeof empty
+  createScope(name?: string): typeof ready
+}
+declare const unionRoot: typeof overlap | typeof inputs
+// @ts-expect-error An optional overload does not prove which zero-argument result wins
+inferdiHono({container: overlap})
+// @ts-expect-error An unsafe branch cannot disappear from a union
+inferdiHono({container: unionRoot})
+// @ts-expect-error A never return does not establish a scope
+inferdiHono({container: {createScope(): never { throw new Error() }}})
+declare const optional: {createScope(name?: string): typeof empty}
+declare const rest: {createScope(...names: string[]): typeof ready}
+declare const generic: {createScope<T extends string>(name?: T): typeof empty}
+expectTypeOf<InferdiScopeOf<typeof optional | typeof rest>>().toEqualTypeOf<typeof empty | typeof ready>()
+inferdiHono({container: generic, setupScope(s) { expectTypeOf(s).toEqualTypeOf<typeof empty>() }})
+inferdiHono({container: optional})
+inferdiHono({container: rest})
+
+declare const dynamicOptions: InferdiHonoOptions<typeof root, {}, string>
+inferdiHono(dynamicOptions)
+declare const patternOptions: InferdiHonoOptions<typeof root, {}, `tenant-${string}`>
+inferdiHono(patternOptions)
+// @ts-expect-error A pattern that excludes the default slot needs a key
+const missingPattern: InferdiHonoOptions<typeof root, {}, `tenant-${string}`> = {container: root}
+
+declare const alternatives: InferdiHonoOptions<typeof root, {}, 'custom' | 'di'>
+inferdiHono(alternatives)
+
+declare const longList: {
+  createScope(): typeof empty
+  createScope(value: number): typeof empty
+  createScope(value: string): typeof empty
+  createScope(value?: boolean): typeof ready
+}
+declare const restOverlap: {
+  createScope(...args: string[]): typeof empty
+  createScope(): typeof ready
+}
+declare const conditional: {
+  createScope<T extends string | undefined = undefined>(value?: T): [T] extends [undefined] ? typeof empty : typeof ready
+}
+// @ts-expect-error The first overload lies outside the supported list
+inferdiHono({container: longList})
+// @ts-expect-error The earlier rest overload accepts zero arguments
+inferdiHono({container: restOverlap})
+// @ts-expect-error The generic result depends on the type argument
+inferdiHono({container: conditional})
+inferdiHono({container: conditional, createScope: async parent => parent.createScope(), setupScope(scope) {
+  expectTypeOf(scope).toEqualTypeOf<typeof empty>()
+}})
+
+declare function mixedCreator(parent: typeof inputs, context: unknown): typeof empty
+declare function mixedCreator(): typeof ready
+// @ts-expect-error The adapter passes the root and context
+inferdiHono({container: inputs, createScope: mixedCreator})
+inferdiHono({
+  container: inputs,
+  createScope: (parent, ctx) => mixedCreator(parent, ctx),
+  setupScope(scope) { expectTypeOf(scope).toEqualTypeOf<typeof empty>() }
+})
+
+// Optional factories still need a safe default, even through a spread.
+declare const optionalFactory: {container: typeof inputs, createScope?: () => typeof empty}
+inferdiHono(optionalFactory)
+declare const optionalInput: {container: typeof inputs, createScope?: () => typeof ready}
+// @ts-expect-error The input may be missing at setup
+inferdiHono({...optionalInput, setupScope(scope: typeof ready) { scope.get('name') }})
+
+// Preserve contextual typing when setup precedes a context-sensitive factory.
+inferdiHono({
+  container: inputs,
+  setupScope(scope) { expectTypeOf(scope).toEqualTypeOf<typeof empty>() },
+  createScope: parent => parent.createScope()
+})
+
+declare const beyondLimit: {
+  createScope(name: string): typeof empty
+  createScope(id: number): typeof empty
+  createScope(value: boolean): typeof empty
+  createScope(): typeof ready
+}
+// @ts-expect-error Even a final zero-argument overload needs a wrapper beyond the bound
+inferdiHono({container: beyondLimit})
+inferdiHono({container: beyondLimit, createScope: parent => parent.createScope()})

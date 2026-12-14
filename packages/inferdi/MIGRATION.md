@@ -58,9 +58,9 @@ scope requirement in a named module, wrap its spec with `WithScope`.
 
 ### Registrations reject visible duplicates
 
-In 6.1.1 this code could replace an unresolved registration through a stale
-fluent reference. In 7.0 the development runtime rejects the duplicate before
-changing the graph. Production assumes a valid graph.
+In 6.1.1, reusing an earlier container reference could replace a registration
+before the service was first resolved. In 7.0 the development runtime rejects
+the duplicate before changing the graph. Production assumes a valid graph.
 
 ```ts
 import { Container } from '@inferdi/inferdi/development'
@@ -368,9 +368,34 @@ const app = new Koa<{di: string}>()
   })
 ```
 
+### Check HTTP adapter options
+
+- All six HTTP adapters infer the default scope from an empty call to
+  `root.createScope()`. For structural roots, the adapter checks up to three
+  signatures. Only the last may accept zero arguments and it must return a
+  usable scope. If any branch of a union fails that check, pass a
+  single-signature callback such as
+  `createScope: root => root.createScope()`. Wrap overloaded custom factories
+  before annotating the options. Forward the framework arguments they use.
+- If setup requires inputs unavailable on the default scope, provide them
+  in a required `createScope`. Spreading an optional factory cannot guarantee
+  those inputs. In Fastify and both Elysia adapters, omit the factory in
+  root-only mode. If a type helper identifies root-only options by checking
+  for `never` or `undefined` on `createScope`, switch to `scopePerRequest`.
+  This works even when the options type allows both modes and the request
+  scope requires a factory.
+- In Elysia 1, check for missing `params` before validation and narrow
+  individual values in `params`, `query` and `headers`. In `setupValidatedScope`,
+  check that the cookie jar exists. In validated callbacks of both versions,
+  narrow `body`, `params`, `query` and `headers` from `unknown`, or read them
+  in a route handler with a concrete schema. This also applies inside Elysia 2
+  `defer` callbacks.
+
 ### Narrow dynamic adapter keys
 
-A custom literal key in Elysia, Hono or Koa still exposes a required slot.
+Pass `key` in named Elysia, Hono and Koa options when the key type excludes
+`'di'`. A single literal key exposes a required slot. Elysia 2 accepts only
+finite literal keys and reserves keys starting with `~`.
 Check the slot before resolving services when the key is dynamic. Choose an
 Elysia key outside framework and cleanup-context fields. Use TypeScript 5.4
 or later for Elysia route inference. In Node.js, use Node 16.9 or later for

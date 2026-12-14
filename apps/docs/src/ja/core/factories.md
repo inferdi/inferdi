@@ -96,6 +96,8 @@ const container = new Container()
 
 `mailer` の利用側には `SendGridMailer` ではなく `Mailer` が見えます。
 
+InferDI は、ファクトリーが引数を無視する場合もリゾルバーを 1 つ渡します。型推論を使う場合、オーバーロードされたファクトリーには、そのリゾルバーを受け取れるシグネチャが必要です。戻り値の型は適用可能なオーバーロードの戻り値型のユニオンになり、解析の上限に達すると `unknown` になる場合があります。サービス型を明示すると、TypeScript は引数なしのシグネチャなど、別のオーバーロードに基づいてファクトリーを受け入れることがあります。`resolver => buildMailer(resolver)` のような単一シグネチャの関数で包むと、TypeScript が実際の呼び出しを検証します。
+
 ## Promise 契約を選ぶ
 
 `registerFactory` が返した Promise はサービス値そのものです。`.get()` は `Promise<T>` を返し、依存するファクトリーも同じ Promise を受け取ります。同期グラフに Promise オブジェクト自体が必要な場合だけ使います。

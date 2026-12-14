@@ -1,3 +1,7 @@
+---
+description: "查看如何在 Node.js、Bun、Deno、Cloudflare Workers、Vercel Edge 和 Supabase 中用 InferDI 创建请求作用域，以及何时释放资源。"
+---
+
 # 运行时与边缘平台
 
 运行时示例使用模块级的根容器，并为每个请求创建一个作用域。有界限的处理函数可以使用 `await using`；流式或后台工作应在该工作完成后再释放。

@@ -69,13 +69,56 @@ export interface InferdiRoot<Scope extends InferdiScope = InferdiScope> {
   createScope(): Scope
 }
 
+// TS matches overloads from the end. Pad short lists for TS 5.2 and
+// require a marker before the three signatures supported by core.
+declare const marker: unique symbol
+type Padding = {
+  (this: typeof marker, input: 1): void
+  (this: typeof marker, input: 2): void
+  (this: typeof marker, input: 3): void
+}
+
+// Keep an invalid branch visible in unions. Only the last signature may
+// accept zero arguments. Otherwise the application must choose a factory.
+type ScopeResult<F> = [F] extends [never] ? false : F extends unknown
+  ? Padding & F extends {
+      (this: infer First, ...args: never[]): unknown
+      (...args: infer A): unknown
+      (...args: infer B): unknown
+      (...args: infer C): infer S extends InferdiScope
+    }
+    ? [First] extends [typeof marker]
+      ? [] extends A | B ? false
+        : [] extends C ? [S] extends [never] ? false : S
+          : false
+      : false
+    : false
+  : never
+
+// A supplied callback can also have an unrelated last overload. Capture
+// the inferred function before contextual typing erases the other signatures.
+type Overloaded<F> = F extends unknown
+  ? Padding & F extends {
+      (this: infer Previous, ...args: never[]): unknown
+      (...args: never[]): unknown
+    }
+    ? [Previous] extends [typeof marker] ? never : F
+    : never
+  : never
+
+type FactoryCheck<F> = {readonly createScope?: F} &
+  ([Overloaded<F>] extends [never] ? unknown : {readonly createScope: never})
+
+type IsDefaultScope<Root extends InferdiRoot, Scope> =
+  [ScopeResult<Root['createScope']>] extends [Scope] ? true : false
+
 /**
  * Extracts the request-scope type created by a root container.
  *
  * @template Root - A structural root container with `createScope()`.
  */
 export type InferdiScopeOf<Root extends InferdiRoot> =
-  ReturnType<Root['createScope']>
+  ScopeResult<Root['createScope']> extends infer S ? S extends InferdiScope ? S : InferdiScope : never
 
 // A single literal guarantees a property. A dynamic key only reserves possibilities.
 type KeyChoices<Key extends string> = { [K in Key]: Record<K, never> }[Key]
@@ -147,10 +190,19 @@ export type InferdiKoaOptions<
   ContextT = DefaultContext,
   Key extends string = 'di',
   Scope extends InferdiScope = InferdiScopeOf<Root>,
-> = {
+> = MiddlewareOptions<Root, StateT, ContextT, Key, Scope> &
+  ('di' extends Key ? unknown : {readonly key: Key})
+
+// The overloads provide the key constraint directly so Koa.use preserves literal inference.
+type MiddlewareOptions<Root extends InferdiRoot, StateT, ContextT, Key extends string, Scope extends InferdiScope> =
+  RequestOptions<Root, StateT, ContextT, Key, Scope> & (IsDefaultScope<Root, Scope> extends true ? unknown : {
+    readonly createScope: CreateScope<Root, Scope, StateT, ContextT>
+  })
+
+type RequestOptions<Root extends InferdiRoot, StateT, ContextT, Key extends string, Scope extends InferdiScope> = {
   /** The root container. It is never disposed by this middleware. */
   readonly container: Root
-  /** Koa `ctx.state` key. Defaults to `'di'`. */
+  /** Required when the default 'di' slot is unavailable. */
   readonly key?: Key
   /**
    * Overrides how a request scope is created. Defaults to
@@ -190,9 +242,7 @@ export type InferdiKoaOptions<
     error: unknown,
     context: InferdiKoaContext<StateT, ContextT, Scope, Key>
   ) => MaybePromise<void>
-} & (InferdiScopeOf<Root> extends Scope ? unknown : {
-  readonly createScope: CreateScope<Root, Scope, StateT, ContextT>
-})
+}
 
 type TypedContext<
   StateT,
@@ -392,7 +442,7 @@ async function disposeAfterSetupFailure<
   clearScope: (() => void) | undefined
 ): Promise<never> {
   /*
-   * Finding 2: surface only the original setup error. Cleanup failures during
+   * Surface only the original setup error. Cleanup failures during
    * teardown go to `onDisposeError`, else are emitted through the app sink —
    * never aggregated into the thrown error
    */
@@ -429,6 +479,20 @@ export function skipInferdiDispose(context: Context): void {
   skippedContexts.add(context)
 }
 
+// A required factory supplies the scope directly. Keep the zero-argument
+// compatibility check for omitted and optional factories in the next overload.
+export function inferdiKoa<
+  Root extends InferdiRoot,
+  StateT = DefaultState,
+  ContextT = DefaultContext,
+  Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
+>(
+  options: FactoryCheck<Factory> & RequestOptions<Root, StateT, ContextT, 'di', Scope> & {
+    readonly createScope: CreateScope<Root, Scope, StateT, ContextT>
+  } & CheckSlot<StateT, Scope, 'di'>
+): Middleware<StateT & InferdiKoaState<Scope, 'di'>, ContextT>
+
 /**
  * Creates Koa middleware that opens one InferDI request scope per request and
  * exposes it as `ctx.state.di`.
@@ -443,13 +507,9 @@ export function inferdiKoa<
   StateT = DefaultState,
   ContextT = DefaultContext,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
 >(
-  options: Omit<
-    InferdiKoaOptions<Root, StateT, ContextT, 'di', Scope>,
-    'key'
-  > & {
-    readonly key?: 'di'
-  } & CheckSlot<StateT, Scope, 'di'>
+  options: FactoryCheck<Factory> & MiddlewareOptions<Root, StateT, ContextT, 'di', Scope> & CheckSlot<StateT, Scope, 'di'>
 ): Middleware<StateT & InferdiKoaState<Scope, 'di'>, ContextT>
 
 /**
@@ -473,10 +533,23 @@ export function inferdiKoa<
    */
   const Key extends string = string,
   Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
 >(
-  options: InferdiKoaOptions<Root, StateT, ContextT, Key, Scope> & {
+  options: FactoryCheck<Factory> & MiddlewareOptions<Root, StateT, ContextT, Key, Scope> & {
     readonly key: Key
   } & CheckSlot<StateT, Scope, Key>
+): Middleware<StateT & InferdiKoaState<Scope, Key>, ContextT>
+
+// Named options can omit the key when the default is one of the alternatives.
+export function inferdiKoa<
+  Root extends InferdiRoot,
+  StateT = DefaultState,
+  ContextT = DefaultContext,
+  const Key extends string = string,
+  Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Factory = unknown
+>(
+  options: FactoryCheck<Factory> & InferdiKoaOptions<Root, StateT, ContextT, Key, Scope> & CheckSlot<StateT, Scope, Key>
 ): Middleware<StateT & InferdiKoaState<Scope, Key>, ContextT>
 
 export function inferdiKoa<
@@ -484,9 +557,9 @@ export function inferdiKoa<
   StateT = DefaultState,
   ContextT = DefaultContext,
   Key extends string = string,
-  Scope extends InferdiScope = InferdiScopeOf<Root>,
+  Scope extends InferdiScope = InferdiScopeOf<Root>
 >(
-  options: InferdiKoaOptions<Root, StateT, ContextT, Key, Scope>
+  options: MiddlewareOptions<Root, StateT, ContextT, Key, Scope>
 ): Middleware<StateT & InferdiKoaState<Scope, Key>, ContextT> {
   const root = options.container
   const key = (options.key ?? 'di') as Key
@@ -550,7 +623,7 @@ export function inferdiKoa<
 
     let disposed = false
     /*
-     * Finding 3: set when downstream throws so the completion cleanup disposes
+     * Set when downstream throws so the completion cleanup disposes
      * even if `skipInferdiDispose` was called — skip suppresses only successful
      * cleanup. `autoDispose` is still honored (an explicit `false` keeps the
      * app's ownership even on error, matching the other adapters)
@@ -558,44 +631,33 @@ export function inferdiKoa<
     let routeFailed = false
     const response = context.res
 
-    const cleanupWithPolicy = async (force: boolean) => {
+    const cleanupWithPolicy = (force: boolean): void | PromiseLike<void> => {
       const errors: unknown[] = []
-      let shouldDispose = force || autoDispose !== false
-
-      if (!force && typeof autoDispose === 'function') {
-        try {
-          const autoDisposeResult = autoDispose(typedContext)
-          shouldDispose = isPromiseLike(autoDisposeResult)
-            ? await autoDisposeResult !== false
-            : autoDisposeResult !== false
-        } catch (error) {
-          shouldDispose = true
-          const handling = handleDisposeError<StateT, ContextT, Scope, Key>(
-            error,
-            typedContext,
-            onDisposeError,
-            errors
-          )
-          if (isPromiseLike(handling)) {
-            await handling
-          }
-        }
+      function finish() {
+        emitUnhandledCleanupErrors(errors, context)
       }
 
-      if (shouldDispose) {
-        const disposing = disposeWithErrors(
-          scope,
-          typedContext,
-          disposeScope,
-          onDisposeError,
-          errors
-        )
-        if (isPromiseLike(disposing)) {
-          await disposing
-        }
+      function dispose(allowed: boolean): void | PromiseLike<void> {
+        if (allowed === false) return
+        const result = disposeWithErrors(scope, typedContext, disposeScope, onDisposeError, errors)
+        if (isPromiseLike(result)) return result.then(finish)
+        finish()
       }
 
-      emitUnhandledCleanupErrors(errors, context)
+      function failed(error: unknown): void | PromiseLike<void> {
+        const result = handleDisposeError<StateT, ContextT, Scope, Key>(error, typedContext, onDisposeError, errors)
+        return isPromiseLike(result) ? result.then(() => dispose(true)) : dispose(true)
+      }
+
+      if (force || typeof autoDispose !== 'function') return dispose(true)
+      let decision: MaybePromise<boolean>
+      try {
+        decision = autoDispose(typedContext)
+        if (isPromiseLike(decision)) return decision.then(dispose, failed)
+      } catch (error) {
+        return failed(error)
+      }
+      return dispose(decision)
     }
 
     const runCleanup = (force: boolean): void | PromiseLike<void> => {

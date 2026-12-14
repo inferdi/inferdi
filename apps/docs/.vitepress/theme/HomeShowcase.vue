@@ -49,7 +49,7 @@ const link = (path: string) => withBase(`${props.locale === 'en' ? '' : `/${prop
       </div>
       <div class="home-benchmark-scroll" tabindex="0" role="region" :aria-label="copy.performance">
         <object class="home-benchmark-svg" :data="withBase('/di-benchmarks.svg')" type="image/svg+xml" :aria-label="copy.performance">
-          <a :href="withBase('/di-benchmarks.svg')">{{ copy.results }}</a>
+          <a :href="link('guide/performance')">{{ copy.results }}</a>
         </object>
       </div>
       <p class="home-measurement">{{ copy.chartNote }} <time :datetime="benchmark.date">{{ benchmark.date }}</time>.</p>

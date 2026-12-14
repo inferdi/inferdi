@@ -9,6 +9,8 @@ const siteUrl = 'https://inferdi.com'
 const websiteId = `${siteUrl}/#website`
 const organizationId = `${siteUrl}/#organization`
 const softwareId = `${siteUrl}/#software`
+const titleSuffix = 'InferDI TypeScript DI'
+const socialImage = `${siteUrl}/logo-twitter.png`
 const packageUrl = 'https://www.npmjs.com/package/@inferdi/inferdi'
 const repoRoot = fileURLToPath(new URL('../../../', import.meta.url))
 const base = process.env.DOCS_BASE ?? '/'
@@ -129,7 +131,7 @@ const enNav: DefaultTheme.NavItem[] = [
   { text: 'Guide', link: '/guide/why-inferdi' },
   { text: 'Performance', link: '/guide/performance' },
   { text: 'Adapters', link: '/adapters/', activeMatch: '^/adapters(?:/|$)' },
-  { text: '7.0.0', items: [
+  { text: '7.0.1', items: [
       { text: 'Migration', link: '/reference/migration' },
     ],
   },
@@ -139,7 +141,7 @@ const ruNav: DefaultTheme.NavItem[] = [
   { text: 'Руководство', link: '/ru/guide/why-inferdi' },
   { text: 'Производительность', link: '/ru/guide/performance' },
   { text: 'Адаптеры', link: '/ru/adapters/', activeMatch: '^/ru/adapters(?:/|$)' },
-  { text: '7.0.0', items: [
+  { text: '7.0.1', items: [
       { text: 'Миграция', link: '/ru/reference/migration' },
     ],
   },
@@ -149,7 +151,7 @@ const zhNav: DefaultTheme.NavItem[] = [
   { text: '指南', link: '/zh/guide/why-inferdi' },
   { text: '性能', link: '/zh/guide/performance' },
   { text: '适配器', link: '/zh/adapters/', activeMatch: '^/zh/adapters(?:/|$)' },
-  { text: '7.0.0', items: [
+  { text: '7.0.1', items: [
       { text: '迁移', link: '/zh/reference/migration' },
     ],
   },
@@ -159,7 +161,7 @@ const jaNav: DefaultTheme.NavItem[] = [
   { text: 'ガイド', link: '/ja/guide/why-inferdi' },
   { text: 'パフォーマンス', link: '/ja/guide/performance' },
   { text: 'アダプター', link: '/ja/adapters/', activeMatch: '^/ja/adapters(?:/|$)' },
-  { text: '7.0.0', items: [
+  { text: '7.0.1', items: [
       { text: '移行', link: '/ja/reference/migration' },
     ],
   },
@@ -169,7 +171,7 @@ const esNav: DefaultTheme.NavItem[] = [
   { text: 'Guía', link: '/es/guide/why-inferdi' },
   { text: 'Rendimiento', link: '/es/guide/performance' },
   { text: 'Adaptadores', link: '/es/adapters/', activeMatch: '^/es/adapters(?:/|$)' },
-  { text: '7.0.0', items: [
+  { text: '7.0.1', items: [
       { text: 'Migración', link: '/es/reference/migration' },
     ],
   },
@@ -534,7 +536,7 @@ const deNav: DefaultTheme.NavItem[] = [
   { text: 'Leitfaden', link: '/de/guide/why-inferdi' },
   { text: 'Performance', link: '/de/guide/performance' },
   { text: 'Adapter', link: '/de/adapters/', activeMatch: '^/de/adapters(?:/|$)' },
-  { text: '7.0.0', items: [
+  { text: '7.0.1', items: [
       { text: 'Migration', link: '/de/reference/migration' }
     ]
   }
@@ -615,7 +617,7 @@ const frNav: DefaultTheme.NavItem[] = [
   { text: 'Guide', link: '/fr/guide/why-inferdi' },
   { text: 'Performances', link: '/fr/guide/performance' },
   { text: 'Adaptateurs', link: '/fr/adapters/', activeMatch: '^/fr/adapters(?:/|$)' },
-  { text: '7.0.0', items: [
+  { text: '7.0.1', items: [
       { text: 'Migration', link: '/fr/reference/migration' }
     ]
   }
@@ -695,7 +697,7 @@ const frSidebar: DefaultTheme.Sidebar = [
 
 export default defineConfig({
   title: 'InferDI — Typed dependency injection for TypeScript',
-  titleTemplate: 'InferDI TypeScript DI',
+  titleTemplate: titleSuffix,
   description: seoLocales.en.description,
   base,
   srcDir: './src',
@@ -737,14 +739,17 @@ export default defineConfig({
   head: [
     ['link', { rel: 'icon', href: withBase('/logo.png') }],
     ['meta', { name: 'theme-color', content: '#5b5ff5' }],
-    ['meta', { property: 'og:image', content: 'https://inferdi.com/logo-twitter.png' }],
+    ['meta', { property: 'og:image', content: socialImage }],
+    ['meta', { property: 'og:image:type', content: 'image/png' }],
+    ['meta', { property: 'og:image:width', content: '1157' }],
+    ['meta', { property: 'og:image:height', content: '606' }],
     ['meta', { property: 'og:image:alt', content: 'InferDI' }],
     ['meta', { name: 'twitter:card', content: 'summary_large_image' }],
     ['meta', { name: 'twitter:site', content: '@inferdi_ts' }],
-    ['meta', { name: 'twitter:image', content: 'https://inferdi.com/logo-twitter.png' }],
+    ['meta', { name: 'twitter:image', content: socialImage }],
     ['meta', { name: 'twitter:image:alt', content: 'InferDI' }]
   ],
-  async transformPageData(pageData) {
+  async transformPageData(pageData, { siteConfig }) {
     pageData.frontmatter.head ??= []
 
     if (pageData.relativePath === '404.md' || pageData.isNotFound) {
@@ -787,14 +792,12 @@ export default defineConfig({
         href: canonicalUrl(localizedPath(pageData.relativePath, 'en'))
       }
     ])
-  },
-  async transformHead({ pageData, title, description }) {
-    if (pageData.relativePath === '404.md' || pageData.isNotFound) {
-      return [['meta', { name: 'robots', content: 'noindex, nofollow' }]]
-    }
 
+    // VitePress uses frontmatter.head for both static rendering and client navigation.
     const url = canonicalUrl(pageData.relativePath)
-    const locale = localeOf(pageData.relativePath)
+    const localeConfig = siteConfig.site.locales[locale === 'en' ? 'root' : locale]
+    const pageTitle = pageData.title || localeConfig?.title || siteConfig.site.title
+    const title = isHome ? pageTitle : `${pageTitle} | ${titleSuffix}`
     const homeLabels = {
       en: 'Home',
       ru: 'Главная',
@@ -805,10 +808,8 @@ export default defineConfig({
       fr: 'Accueil'
     } as const
     const localeRoot = canonicalUrl(localizedPath('index.md', locale))
-    const isHome = unlocalizedPath(pageData.relativePath) === 'index.md'
     const isRootHome = pageData.relativePath === 'index.md'
-    const pageTitle = pageData.title || title
-    const pageDescription = pageData.description || description
+    const pageDescription = pageData.description
     const sectionRoutes = {
       guide: 'guide/quick-start.md',
       core: 'core/type-safety.md',
@@ -919,7 +920,7 @@ export default defineConfig({
               name: 'InferDI',
               applicationCategory: 'DeveloperApplication',
               operatingSystem: 'Node.js, Bun, Deno, Browser, Edge runtimes',
-              softwareVersion: '7.0.0',
+              softwareVersion: '7.0.1',
               programmingLanguage: 'TypeScript',
               url: `${siteUrl}/`,
               downloadUrl: packageUrl,
@@ -941,7 +942,7 @@ export default defineConfig({
           : [breadcrumbSchema, webPageSchema]
     }
 
-    return [
+    pageData.frontmatter.head.push(
       ['meta', { property: 'og:site_name', content: 'InferDI' }],
       ['meta', { property: 'og:url', content: url }],
       ['meta', { property: 'og:type', content: isHome ? 'website' : 'article' }],
@@ -956,8 +957,13 @@ export default defineConfig({
         ] as ['meta', Record<string, string>]),
       ['meta', { name: 'twitter:title', content: title }],
       ['meta', { name: 'twitter:description', content: pageDescription }],
-      ['script', { type: 'application/ld+json' }, JSON.stringify(schema)]
-    ]
+      ['script', { type: 'application/ld+json' }, JSON.stringify(schema).replace(/</g, '\\u003c')]
+    )
+  },
+  transformHead({ pageData }) {
+    if (pageData.relativePath === '404.md' || pageData.isNotFound) {
+      return [['meta', { name: 'robots', content: 'noindex, nofollow' }]]
+    }
   },
   markdown: {
     externalLinks: {

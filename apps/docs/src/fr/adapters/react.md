@@ -68,6 +68,8 @@ Masquer avec React `Activity` déconnecte les Effects et termine la génération
 
 Les Effects gérés ne s’exécutent pas sur le serveur. `ScopeProvider` affiche son fallback côté serveur et pendant le premier rendu d’hydratation, puis crée le scope après le commit client.
 
+Une copie superficielle conserve la fonction `useContainer` et l’ordre de libération. Les scopes enfants gérés terminent leur nettoyage avant le parent. Un `Provider` externe laisse la responsabilité à l’appelant.
+
 ## Erreurs
 
 Les erreurs de la fabrique atteignent l’Error Boundary la plus proche. Les erreurs de libération vont au callback synchrone `onDisposeError` ou à `console.error`. Pour lancer une remontée asynchrone, appelle `void reportCleanupError(error)` dans le callback.

@@ -700,8 +700,10 @@ describe('@inferdi/elysia', () => {
       .use(inferdiElysia({
         container: root,
         setupValidatedScope: (scope, context) => {
+          if (!context.headers || typeof context.headers !== 'object' || !('x-user-id' in context.headers)) return
           calls.push([context.di === scope, context.headers['x-user-id']])
-          scope.requestId = context.headers['x-user-id'] ?? ''
+          const userId = context.headers['x-user-id']
+          if (typeof userId === 'string') scope.requestId = userId
         }
       }))
       .get('/needs-header', ({ di }) => di.get('users').profile('1'), {
@@ -1524,4 +1526,70 @@ describe('@inferdi/elysia', () => {
       expect(pluginInference[field]).toBe(bareInference[field])
     }
   })
+})
+
+// Elysia 1.4.32 dynamic-handle schedules afterResponse in finally before
+// handleError's Promise settles. Revisit this boundary if the dynamic result changes.
+for (const aot of [true, false]) {
+  it(`observes Elysia afterResponse ordering during asynchronous onError (aot ${aot})`, async () => {
+    const root = new TestRoot()
+    const app = new Elysia({aot})
+      .use(inferdiElysia({container: root}))
+      .onError(async ({di}) => {
+        await new Promise<void>(resolve => setImmediate(resolve))
+        await new Promise<void>(resolve => setImmediate(resolve))
+        return di?.disposed ? 'closed' : 'open'
+      })
+      .get('/', () => { throw new Error('route') })
+
+    const response = await app.handle(request('/'))
+    await waitForAfterResponse()
+    expect(root.scopes[0]?.disposeCalls).toBe(1)
+    expect(await response.text()).toBe(aot ? 'open' : 'closed')
+  })
+}
+
+it('observes numeric defaults during dynamic derive', async () => {
+  const seen: unknown[] = []
+  const schema = t.Object({id: t.String({default: 'x'}), count: t.Number({default: 2})})
+  const app = new Elysia({aot: false}).use(inferdiElysia({
+    container: new TestRoot(),
+    setupScope(_scope, {headers, query, params}) {
+      seen.push(headers.count, query.count, params?.count)
+    }
+  })).get('/:id', () => 'ok', {params: schema, headers: schema, query: schema})
+  expect((await app.handle(request('/x'))).status).toBe(200)
+  expect(seen).toEqual([2, 2, 2])
+})
+
+it('allows whole-field transforms in validated setup', async () => {
+  const seen: unknown[] = []
+  const schema = t.Transform(t.Object({id: t.String()})).Decode(() => null).Encode(() => ({id: 'x'}))
+  const app = new Elysia().use(inferdiElysia({
+    container: new TestRoot(),
+    setupValidatedScope(_scope, {headers, query, params}) {
+      seen.push(headers, query, params)
+    }
+  })).get('/:id', () => 'ok', {params: schema, headers: schema, query: schema})
+  expect((await app.handle(request('/x?id=x', {headers: {id: 'x'}}))).status).toBe(200)
+  expect(seen).toEqual([null, null, null])
+})
+
+// Upstream reproduction without InferDI. Recheck the lifecycle contract when
+// Elysia waits for the error handler before dispatching afterResponse.
+it('reproduces dynamic afterResponse running inside an unfinished Elysia error handler', async () => {
+  const events: string[] = []
+  const app = new Elysia({aot: false})
+    .onAfterResponse(() => { events.push('after') })
+    .onError(async () => {
+      events.push('start')
+      await new Promise<void>(resolve => setImmediate(resolve))
+      await new Promise<void>(resolve => setImmediate(resolve))
+      events.push('end')
+      return 'handled'
+    })
+    .get('/', () => { throw new Error('route') })
+
+  expect(await (await app.handle(request('/'))).text()).toBe('handled')
+  expect(events).toEqual(['start', 'after', 'end'])
 })

@@ -1,3 +1,7 @@
+---
+description: "Look up the InferDI core API for TypeScript. Find methods to register and resolve services, create scopes, compose modules, and dispose resources."
+---
+
 # API Summary
 
 This page summarizes the public core API. See the package README and TypeScript declarations for exact generic definitions.
@@ -63,10 +67,12 @@ Use `@inferdi/inferdi/production` or `@inferdi/inferdi/development` to select a 
 | Method | Callback input | Stored graph type | Resolve with |
 | --- | --- | --- | --- |
 | `registerClass` | Constructor arguments from `deps` | `Spec` or propagated `AsyncSpec` | `get` or `getAsync` |
-| `registerFactory(key, factory, ...)` | Lifetime-filtered container | `Spec<ReturnType>` | `get` |
+| `registerFactory(key, factory, ...)` | Lifetime-filtered read-only resolver | `Spec` of the factory result | `get` |
 | `registerFactory(key, factory, deps, ...)` | Resolver limited to `deps` | Requirement-aware `Spec` | `get` |
 | `registerAsyncFactory` | Positional values; declarative async deps are awaited | `AsyncSpec<Awaited<ReturnType>>` | `getAsync` |
 | `registerValue` | None | Externally owned singleton `Spec` | `get` |
+
+[Factories](../core/factories) explains which overloads contribute to the inferred result and how explicit service types affect checking.
 
 `registerClass`, `registerFactory`, and `registerAsyncFactory` accept `singleton`, `scoped`, and `transient` lifetimes. A `registerFactory` companion requires an explicit lifetime, including `'singleton'`. `registerValue` is always singleton and externally owned.
 

@@ -1,6 +1,6 @@
 {
   "name": "@inferdi/react",
-  "version": "7.0.0",
+  "version": "7.0.1",
   "description": "React 19 provider, hooks, and managed scope adapter for InferDI.",
   "keywords": [
     "typescript",

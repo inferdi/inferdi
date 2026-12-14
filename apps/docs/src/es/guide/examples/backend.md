@@ -1,3 +1,7 @@
+---
+description: "Compara los scopes por petición de InferDI en Fastify, Hono, Koa, Express y Elysia. Cada ejemplo muestra cuándo se crean y se liberan los recursos."
+---
+
 # Frameworks de backend
 
 Cada ejemplo de backend construye el contenedor raíz una sola vez, crea un scope de petición por cada petición HTTP, expone el scope a través del objeto de petición nativo del framework y lo libera desde el ciclo de vida de la respuesta.

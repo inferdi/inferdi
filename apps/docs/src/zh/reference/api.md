@@ -1,3 +1,7 @@
+---
+description: "查阅 InferDI 的 TypeScript 核心 API，了解如何注册和解析服务、创建作用域、组合模块以及释放资源。"
+---
+
 # API 概览
 
 本页总结了公开的核心 API。准确的泛型定义请参阅软件包 README 和 TypeScript 声明文件。
@@ -63,10 +67,12 @@ class Container<T extends DependenciesMap = Record<never, never>> {
 | 方法 | 回调输入 | 图中类型 | 解析方法 |
 | --- | --- | --- | --- |
 | `registerClass` | `deps` 对应的构造函数参数 | `Spec` 或传播后的 `AsyncSpec` | `get` 或 `getAsync` |
-| `registerFactory(key, factory, ...)` | 按生命周期过滤的容器 | `Spec<ReturnType>` | `get` |
+| `registerFactory(key, factory, ...)` | 按生命周期过滤的只读解析器 | 工厂结果的 `Spec` | `get` |
 | `registerFactory(key, factory, deps, ...)` | 仅含 `deps` 的 resolver | 带输入要求的 `Spec` | `get` |
 | `registerAsyncFactory` | 位置参数；声明式 async 依赖会先被等待 | `AsyncSpec<Awaited<ReturnType>>` | `getAsync` |
 | `registerValue` | 无 | 外部所有的 singleton `Spec` | `get` |
+
+[工厂](../core/factories)说明哪些重载参与结果推断，以及显式指定服务类型如何影响检查。
 
 `registerClass`、`registerFactory` 和 `registerAsyncFactory` 接受 `singleton`、`scoped` 和 `transient` 三种生命周期。`registerFactory` 创建伴随项时必须显式传入生命周期，包括 `'singleton'`。`registerValue` 始终为单例，且由外部拥有。
 

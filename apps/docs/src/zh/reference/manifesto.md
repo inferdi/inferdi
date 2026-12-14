@@ -1,3 +1,7 @@
+---
+description: "了解 InferDI 的设计原则：TypeScript 如何检查依赖图，以及容器如何管理作用域和服务的生命周期。"
+---
+
 # InferDI 架构宣言
 
 <!-- Preserve fragments from the previous manifesto. -->

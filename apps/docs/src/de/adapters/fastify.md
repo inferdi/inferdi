@@ -1,6 +1,6 @@
 # Fastify-Adapter
 
-[`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) ist ein Plugin für Fastify v5. Im Scope-Modus stellt es den Root als `app.di` bereit, erstellt in `onRequest` einen Request-Scope, veröffentlicht ihn als `request.di` und gibt ihn in `onResponse` frei.
+[`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) ist ein Plugin für Fastify v5. Im Scope-Modus stellt es den Root als `app.di` bereit, erstellt in `onRequest` einen Request-Scope, veröffentlicht ihn als `request.di` und registriert einen `onResponse`-Hook zur Freigabe.
 
 ## Installation
 
@@ -106,9 +106,20 @@ Dieser Modus installiert weder Request-Dekorationen noch Request-Lebenszyklushoo
 - `request.di` wird erst nach erfolgreichem Setup bereitgestellt.
 - Bei Setup-Fehlern wird der teilweise aufgebaute Scope freigegeben und nur der ursprüngliche Setup-Fehler weitergereicht.
 - Freigabehooks können während ihrer Ausführung auf `request.di` zugreifen.
-- Fehlgeschlagene Requests ignorieren `skipInferdiDispose`; die Freigabe erfolgt weiterhin gemäß `autoDispose`.
+- Bei einem erkannten Anfragefehler ignoriert der Adapter `skipInferdiDispose`. Die Regel `autoDispose` gilt weiterhin.
 - Bricht der Client vor Abschluss der Antwort ab, löst das Ereignis `close` der nativen Antwort die Freigabe aus. Läuft das Setup noch, gibt der Adapter den Scope danach frei, ohne ihn an die Route zu übergeben.
 - Root-Freigabefehler werden nur bei aktiviertem `disposeRootOnClose` durch `fastify.close()` weitergegeben.
 
-Mit `autoDispose: false` oder einem Prädikat, das `false` liefert, bleibt `request.di` nach Antwort oder Abbruch verfügbar. Die Anwendung kann den behaltenen Scope später selbst freigeben.
+Ist die Verbindung beim Start des Plugins bereits geschlossen, entsteht kein Scope. Mit `disposeRootOnClose: true` wartet der Server auf Erstellung, Einrichtung und automatische Freigabe einschließlich Fehlerbehandlung. Beenden Sie Arbeiten mit manuell verwalteten Scopes vor der Freigabe des Root-Containers.
 
+### So verhindern Sie, dass Fehler in `onResponse` die Freigabe blockieren {#response-hook-errors}
+
+Frühere gemeinsame und geerbte `onResponse`-Hooks müssen die Kette fortsetzen. Eine Ausnahme, ein abgelehntes Promise oder `done(error)` kann die Freigabe verhindern. Mit `disposeRootOnClose: true` kann `app.close()` dann unbegrenzt warten. Weder der Verbindungsschluss nach dem Versand noch `await reply` belegen, dass die Hooks fertig sind.
+
+Behandeln Sie Fehler einschließlich Loggerfehlern im jeweiligen Hook. Lassen Sie asynchrone Hooks erfolgreich enden. Rufen Sie in Callback-Hooks genau einmal `done()` ohne Fehler auf. Kombinieren Sie beide Stile nicht. Überspringt Fastify den Freigabe-Hook, erhält `onDisposeError` den Fehler des vorherigen Hooks nicht.
+
+### Manuelle Freigabe
+
+Rufen Sie für eine einzelne erfolgreiche Anfrage vor dem Versand `skipInferdiDispose(request)` auf. Ein Verbindungsabbruch nach der Übergabe respektiert diese Wahl. Mit `autoDispose: false` übernimmt die Anwendung jeden Scope bei der Bereitstellung. Ein Prädikat überträgt die Verantwortung nur, wenn es ausgeführt wird und `false` liefert.
+
+Sichern Sie die Freigabe auch bei Fehlern und Abbrüchen unabhängig von späteren Antwort-Hooks. Führen Sie nach der letzten Nutzung einmal `await scope.dispose()` in `finally` aus. Kann die Arbeit nach dem Herunterfahren weiterlaufen, behalten Sie `disposeRootOnClose: false` bei und geben Sie den Root erst nach allen untergeordneten Scopes frei.

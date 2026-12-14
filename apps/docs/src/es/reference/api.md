@@ -1,3 +1,7 @@
+---
+description: "Consulta la API de InferDI para TypeScript. Registra y resuelve servicios, crea scopes, compón módulos y libera recursos."
+---
+
 # Resumen de la API
 
 Esta página resume la API pública del core. Consulta el README del paquete y las declaraciones de TypeScript para ver las definiciones genéricas exactas.
@@ -63,10 +67,12 @@ Selecciona el runtime explícitamente con `@inferdi/inferdi/production` o `@infe
 | Método                                     | Entrada del callback                                             | Tipo guardado en el grafo             | Resolución         |
 |--------------------------------------------|------------------------------------------------------------------|---------------------------------------|--------------------|
 | `registerClass`                            | Argumentos del constructor según `deps`                          | `Spec` o `AsyncSpec` propagado        | `get` o `getAsync` |
-| `registerFactory(key, factory, ...)`       | Contenedor filtrado por lifetime                                 | `Spec<ReturnType>`                    | `get`              |
+| `registerFactory(key, factory, ...)`       | Resolver de solo lectura filtrado por lifetime                                 | `Spec` del resultado de la factoría                    | `get`              |
 | `registerFactory(key, factory, deps, ...)` | Resolver limitado a `deps`                                       | `Spec` con requisitos de inputs       | `get`              |
 | `registerAsyncFactory`                     | Valores posicionales; espera las dependencias async declarativas | `AsyncSpec<Awaited<ReturnType>>`      | `getAsync`         |
 | `registerValue`                            | Ninguna                                                          | `Spec` singleton de propiedad externa | `get`              |
+
+En [Factorías](../core/factories) se explica qué sobrecargas contribuyen al resultado inferido y cómo afectan a la comprobación los tipos de servicio explícitos.
 
 `registerClass`, `registerFactory` y `registerAsyncFactory` aceptan los tiempos de vida `singleton`, `scoped` y `transient`. Un acompañante de `registerFactory` requiere un lifetime explícito, incluido `'singleton'`. `registerValue` siempre es singleton y de propiedad externa.
 

@@ -158,6 +158,8 @@ const monitor = await legacy.getAsync('monitor')
 
 在顶层调用 `getAsync('dbPromise')` 时，它遵循 JavaScript 的 await 语义并解析为 `Database`。
 
+声明式消费者等待异步依赖期间，作为同步服务值的 Promise 可能先被拒绝，即使这些依赖随后都成功。请在创建 Promise 的地方处理提前发生的拒绝。如果依赖解析在调用消费者前失败，InferDI 会尽力观察由类或工厂产生、尚未交给消费者的原生 Promise 的拒绝。这对提前发生的拒绝可能已经太晚。作为值、作用域输入或覆盖项传入的 Promise 仍由调用方负责。
+
 ## 动态边界
 
 - 如果可选位置、可变长度的剩余元素或元组联合允许同步和异步两条路径，请用 `getAsync()` 解析类。伴随项的类型为 `Lazy<Class> | AsyncLazy<Class>`。如果元组的每个分支都有一个必填位置始终选择异步键，该类就一定是异步的。
@@ -167,7 +169,7 @@ const monitor = await legacy.getAsync('monitor')
 - `AsyncLazy<T>` 延迟解析，但不提供重试、取消或回滚。
 - 后续依赖在 preflight 期间失败时，先启动的初始化会保留缓存和所有权状态。已经启动的异步 transient 可能继续运行，但没有 teardown handle。
 - 带 `lazyKey` 的异步类生成 `AsyncLazy<Class>`；sync/async mixed 类生成 `Lazy<Class> | AsyncLazy<Class>`。
-- Promise 边界之后通过 `AsyncLazy.get()` 形成的动态循环可能等待自己的缓存 pending Promise，运行时不会报告循环错误。
+- Development 会检测在 Promise 采纳过程中可观测到的等待循环，包括经由 `AsyncLazy.get()` 的循环。任意异步继续执行中的间接等待仍可能导致死锁。
 
 同步构造见[工厂](./factories)，所有权模型见[作用域与资源释放](./scopes)。
 

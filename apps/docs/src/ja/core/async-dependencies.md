@@ -158,6 +158,8 @@ const monitor = await legacy.getAsync('monitor')
 
 トップレベルの `getAsync('dbPromise')` は JavaScript の await セマンティクスに従い、`Database` へ解決されます。
 
+同期サービス値の Promise は、宣言的なコンシューマーが非同期依存関係を待つ間に拒否されることがあります。依存関係が後から正常に解決する場合も同じです。早期の拒否は Promise を作成する箇所で処理してください。コンシューマーの呼び出し前に解決が失敗すると、InferDI はクラスやファクトリーが生成した未受け渡しのネイティブ Promise の拒否を可能な範囲で監視します。早期の拒否には間に合わない場合があります。値、スコープ入力、またはオーバーライドとして渡された Promise は呼び出し側の責任です。
+
 ## 動的な境界
 
 - オプショナル要素、可変長の rest、タプルのユニオンによって同期と非同期の両方が可能なら、クラスの解決には `getAsync()` を使います。コンパニオンの型は `Lazy<Class> | AsyncLazy<Class>` です。すべてのタプル候補に、常に非同期キーを選ぶ必須位置があれば、クラスは必ず非同期になります。
@@ -167,7 +169,7 @@ const monitor = await legacy.getAsync('monitor')
 - `AsyncLazy<T>` は解決を遅延しますが、retry、cancellation、rollback は追加しません。
 - 後の依存が preflight 中に失敗しても、先に始まった初期化はキャッシュと所有権の状態を維持します。開始済み async transient は teardown handle なしで動き続ける場合があります。
 - `lazyKey` を持つ async クラスは `AsyncLazy<Class>`、sync/async mixed クラスは `Lazy<Class> | AsyncLazy<Class>` を生成します。
-- Promise 境界後の `AsyncLazy.get()` による動的循環は、自身の cached pending Promise を待ち続ける可能性があります。
+- Development は Promise の引き継ぎから観測できる待機の循環を検出します。`AsyncLazy.get()` を経由する循環も対象です。任意の非同期処理を経由した間接的な待機は、デッドロックすることがあります。
 
 同期構築は[ファクトリー](./factories)、所有権モデルは[スコープとリソース破棄](./scopes)を参照してください。
 

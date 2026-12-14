@@ -1,6 +1,6 @@
 # Adaptateur Fastify
 
-[`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) est un plugin Fastify v5. En mode scoped, il expose la racine via `app.di`, crée un scope dans `onRequest`, le rend accessible par `request.di` et le libère dans `onResponse`.
+[`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) est un plugin Fastify v5. En mode scoped, il expose la racine via `app.di`, crée un scope dans `onRequest`, le rend accessible par `request.di` et enregistre un hook de libération dans `onResponse`.
 
 ## Installation
 
@@ -106,9 +106,20 @@ Ce mode n’installe ni décoration de requête ni hooks de cycle de vie des req
 - `request.di` n’est exposé qu’après la réussite du setup.
 - Un échec du setup libère le scope partiellement construit et ne propage que l’erreur d’origine.
 - Les hooks de libération voient `request.di` pendant leur exécution.
-- Une requête échouée ignore `skipInferdiDispose` ; sa libération reste soumise à `autoDispose`.
+- Si l’adaptateur détecte une erreur de requête, il ignore `skipInferdiDispose`. La règle `autoDispose` reste applicable.
 - Si le client se déconnecte avant la fin de la réponse, l’événement `close` de la réponse native déclenche la libération. Si la préparation est encore en cours, l’adaptateur libère le scope à la fin de celle-ci sans le transmettre à la route.
 - Les erreurs de libération de la racine remontent via `fastify.close()` uniquement si `disposeRootOnClose` est activé.
 
-Avec `autoDispose: false` ou un prédicat renvoyant `false`, `request.di` reste disponible après la réponse ou l’abandon afin que l’application libère elle-même le scope conservé.
+Si la connexion est déjà fermée au démarrage du plugin, aucun scope ne sera créé. Avec `disposeRootOnClose: true`, la fermeture attend la création, la préparation et la libération automatique, y compris le traitement des erreurs. Terminez les tâches utilisant les scopes manuels avant de fermer le conteneur racine.
 
+### Comment éviter qu’une erreur dans `onResponse` bloque la libération {#response-hook-errors}
+
+Les hooks `onResponse` partagés ou hérités qui précèdent le plugin doivent poursuivre la chaîne. Une exception, une promesse rejetée ou `done(error)` peuvent empêcher la libération. Avec `disposeRootOnClose: true`, `app.close()` peut alors attendre indéfiniment. Ni la fermeture de la connexion après l’envoi ni `await reply` ne garantissent que les hooks sont terminés.
+
+Traitez les erreurs dans chaque hook, y compris les échecs de journalisation. Laissez les hooks asynchrones se terminer normalement. Dans un hook avec callback, appelez `done()` une seule fois sans erreur. Évitez de mélanger les deux styles. Si Fastify saute le hook de libération, `onDisposeError` ne reçoit pas l’erreur du hook précédent.
+
+### Libération manuelle
+
+Pour une requête qui aboutit, appelez `skipInferdiDispose(request)` avant d’envoyer la réponse. Une déconnexion après le transfert respecte ce choix. Avec `autoDispose: false`, l’application prend en charge chaque scope dès sa mise à disposition. Un prédicat ne transfère cette responsabilité que s’il s’exécute et renvoie `false`.
+
+Prévoyez une libération indépendante des hooks suivants, même en cas d’erreur ou de déconnexion. Après la dernière utilisation, exécutez `await scope.dispose()` une seule fois dans `finally`. Si le travail peut se poursuivre après l’arrêt du serveur, gardez `disposeRootOnClose: false` et libérez la racine après tous les scopes enfants.
