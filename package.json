@@ -32,7 +32,7 @@
   },
   "pnpm": {
     "overrides": {
-      "vite": "6.4.5",
+      "vite": "6.4.6",
       "vue": "3.5.44",
       "esbuild": "0.28.1",
       "body-parser": "2.4.0",
@@ -42,7 +42,8 @@
       "fast-uri": "3.1.9",
       "qs": "6.16.1",
       "@shikijs/twoslash": "2.5.0",
-      "@vue/language-core>minimatch": "11.0.10"
+      "@vue/language-core>minimatch": "11.0.10",
+      "semver@^7": "7.8.6"
     }
   }
 }

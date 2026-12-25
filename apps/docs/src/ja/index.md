@@ -51,11 +51,11 @@ const users = container.get('users')
 <div class="adapter-grid">
   <a href="/ja/adapters/react"><img src="/react.png" alt=""><strong>React 19</strong><span>型付きコンテキスト、Suspense フック、管理対象スコープ。</span></a>
   <a href="/ja/adapters/fastify"><img src="/fastify.png" alt=""><strong>Fastify 5</strong><span>リクエストごとの型付きスコープとライフサイクルでの破棄。</span></a>
-  <a href="/ja/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>Workers、Bun、Node 向けの型付きコンテキスト変数。</span></a>
+  <a href="/ja/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4 / 5</strong><span>Workers、Bun、Node 向けの型付きコンテキスト変数。</span></a>
   <a href="/ja/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>ミドルウェアのライフサイクルに沿うリクエストスコープ。</span></a>
   <a href="/ja/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>ミドルウェアとルート向けの型付きリクエストスコープ。</span></a>
   <a href="/ja/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Elysia ^1.4.20 のリクエストスコープと検証後のセットアップ。</span></a>
-  <a href="/ja/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Elysia 2.0.0-rc.7 で、検証後にリクエストスコープを作成します。</span></a>
+  <a href="/ja/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Elysia ^2.0.0-rc.7 で、検証後にリクエストスコープを作成します。</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

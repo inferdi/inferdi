@@ -5,7 +5,7 @@ export default defineConfig({
     include: ['__tests__/**/*.test.ts'],
     coverage: {
       provider: 'v8',
-      include: ['src/index.ts'],
+      include: ['src/index.ts', 'src/skipped-contexts.ts'],
       reporter: ['text', 'lcov', 'html'],
       thresholds: {
         lines: 100,

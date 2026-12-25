@@ -199,7 +199,7 @@ Les adaptateurs Fastify, Hono, Koa, Express et les deux adaptateurs Elysia fourn
 - les utilitaires structurels `InferdiScope`, `InferdiRoot` et `InferdiScopeOf`
 - les types d’options et de contexte propres au framework
 
-Les deux adaptateurs Elysia exportent `inferdiElysia`. L’[adaptateur pour Elysia 1 (`@inferdi/elysia`)](../adapters/elysia) pour Elysia `^1.4.20` expose le conteneur sous `context.di`. L’[adaptateur pour Elysia 2 (`@inferdi/elysia2`)](../adapters/elysia2) pour `2.0.0-rc.7` l’expose sous `context.di.scope` et exporte le type `InferdiElysiaBinding` pour cette propriété.
+Les deux adaptateurs Elysia exportent `inferdiElysia`. L’[adaptateur pour Elysia 1 (`@inferdi/elysia`)](../adapters/elysia) pour Elysia `^1.4.20` expose le conteneur sous `context.di`. L’[adaptateur pour Elysia 2 (`@inferdi/elysia2`)](../adapters/elysia2) pour `^2.0.0-rc.7` l’expose sous `context.di.scope` et exporte le type `InferdiElysiaBinding` pour cette propriété.
 
 ### Adaptateur React
 

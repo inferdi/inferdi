@@ -1,12 +1,16 @@
 # Hono アダプター
 
-[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) は Hono v4 のミドルウェアです。ミドルウェアの呼び出しごとに 1 つのリクエストスコープを作成し、それを Hono のコンテキスト変数を通じて公開し、境界の定まったルートパイプラインが完了した後に破棄します。
+[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) は Hono v4 と v5 のミドルウェアです。ミドルウェアの呼び出しごとに 1 つのリクエストスコープを作成し、それを Hono のコンテキスト変数を通じて公開し、境界の定まったルートパイプラインが完了した後に破棄します。
 
 ## インストール
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+Hono 4 を使う場合は `hono@^4` をインストールしてください。JSR では Hono 4 に `jsr:@inferdi/hono`、Hono 5 に `jsr:@inferdi/hono/v5` を使用します。Node.js では Hono 5 に 22.12 以降が必要です。Hono 4 には 16.9 以降と実行環境が提供する Fetch API が必要です。
+
+TypeScript 5.2 以降は `skipLibCheck` を有効にすると利用できます。現在の Hono の型宣言を完全に検査するには TypeScript 5.7 以降が必要です。ESM では `moduleResolution: Bundler`、`Node16`、`NodeNext` のいずれかを使用します。Hono 5 を CommonJS で使う場合は TypeScript 5.8 以降と `module: NodeNext` を使用します。
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -106,6 +110,8 @@ const app = new Hono<AppEnv>()
 
 Hono のストリーミングヘルパーは、ストリームコールバックが終わる前に `Response` を返すことがあります。`skipInferdiDispose(c)` を呼び出し、ストリームのライフサイクルからスコープを破棄してください。
 
+この例では、`subscribe()` を持つ `events` サービスがグラフに登録されていることを前提とします。
+
 ```ts
 import { stream } from 'hono/streaming'
 import { skipInferdiDispose } from '@inferdi/hono'
@@ -130,4 +136,6 @@ app.get('/events', (c) => {
 
 アダプターが観測したルートエラーでは skip が無効になり、`autoDispose` は引き続き適用されます。skip は同じ Hono コンテキストのすべての InferDI ミドルウェアに適用されます。保持した各スコープは、アプリケーションの完了境界で破棄してください。
 
-単一のリテラルキーではスコープが保証されます。動的キーではスコープの有無を確認してください。Node.js 16.9 以降ではホストが Fetch API を提供する必要があります。`@hono/node-server` を使う場合は、そのパッケージの Node.js 要件にも従ってください。
+Hono 4 では `Error` インスタンス以外の throw された値はリクエストの外へ伝播します。Hono 5 は `Error` を `onError` に渡し、元の値を `error.cause` に保持します。どちらのバージョンにも同じスコープ所有権ルールが適用されます。
+
+単一のリテラルキーではスコープが保証されます。動的キーではスコープの有無を確認してください。`@hono/node-server` を使う場合は、そのパッケージの Node.js 要件にも従ってください。

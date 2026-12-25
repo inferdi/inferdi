@@ -5,10 +5,24 @@
 ## インストール
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
-React 19 系の `19.2.8` 以降が必要です。アダプターは `react-dom` を import しないため、renderer はアプリケーションが選択します。 クラシック SSR には Node.js 16 以降、TypeScript には 5.2 以降が必要です。
+React 19 系の `19.2.0` 以降が必要です。アダプターは `react-dom` を import しないため、renderer はアプリケーションが選択します。 クラシック SSR には Node.js 16 以降、TypeScript には 5.2 以降が必要です。 管理スコープのプロバイダーは React 19.2 から利用できる `useEffectEvent` を使用します。
+
+JSR からインストールする場合、[JSR は peer dependencies をサポートしていない](https://github.com/jsr-io/jsr/issues/880)ため、React は通常の依存関係になります。バージョンを変更すると React が重複して残り、`Invalid hook call` が発生することがあります。pnpm 10 では、ルートの `package.json` の `pnpm.overrides` にアプリケーションで使用する React のバージョン（`react-dom` と同じバージョン）を指定してください。
+
+```json
+{
+  "pnpm": {
+    "overrides": {
+      "react": "19.2.8"
+    }
+  }
+}
+```
+
+設定を変更したら `pnpm install` を実行してください。
 
 ## 正確なコンテナー型を binding する
 

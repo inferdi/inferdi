@@ -2,7 +2,7 @@
 
 [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) は Elysia `^1.4.20` のプラグインです。スコープドモードでは、1 つのリクエストスコープを作成し、それを Elysia コンテキスト上で公開し、ユーザーのエラーハンドラーが利用できるように保持し、`onAfterResponse` から破棄します。
 
-Elysia `2.0.0-rc.7` では [Elysia 2 アダプター（`@inferdi/elysia2`）](./elysia2)を使用してください。
+Elysia `^2.0.0-rc.7` では [Elysia 2 アダプター（`@inferdi/elysia2`）](./elysia2)を使用してください。
 
 ## インストール
 

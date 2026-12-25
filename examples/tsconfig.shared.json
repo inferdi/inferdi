@@ -12,6 +12,8 @@
     "noEmit": true,
     "skipLibCheck": true,
     "allowImportingTsExtensions": true,
+    "types": ["node"],
+    "typeRoots": ["../packages/hono/node_modules/@types"],
     "baseUrl": "..",
     "paths": {
       "@inferdi/inferdi": [
@@ -19,11 +21,18 @@
       ],
       "@inferdi/inferdi/testing": [
         "packages/inferdi/src/testing.ts"
+      ],
+      "@inferdi/hono": [
+        "packages/hono/src/index.ts"
+      ],
+      "hono": [
+        "packages/hono/node_modules/hono"
       ]
     }
   },
   "include": [
     "_shared/container.ts",
-    "_shared/testing.ts"
+    "_shared/testing.ts",
+    "backend/hono.ts"
   ]
 }

@@ -51,11 +51,11 @@ const users = container.get('users')
 <div class="adapter-grid">
   <a href="/zh/adapters/react"><img src="/react.png" alt=""><strong>React 19</strong><span>类型化上下文、Suspense Hook 和托管作用域。</span></a>
   <a href="/zh/adapters/fastify"><img src="/fastify.png" alt=""><strong>Fastify 5</strong><span>每个请求一个类型化作用域，并按生命周期清理。</span></a>
-  <a href="/zh/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>适用于 Workers、Bun 和 Node 的类型化上下文变量。</span></a>
+  <a href="/zh/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4 / 5</strong><span>适用于 Workers、Bun 和 Node 的类型化上下文变量。</span></a>
   <a href="/zh/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>请求作用域跟随中间件生命周期。</span></a>
   <a href="/zh/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>用于中间件和路由的类型化请求作用域。</span></a>
   <a href="/zh/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>为 Elysia ^1.4.20 提供请求作用域和验证后的初始化。</span></a>
-  <a href="/zh/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>在 Elysia 2.0.0-rc.7 中，验证后创建请求作用域。</span></a>
+  <a href="/zh/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>在 Elysia ^2.0.0-rc.7 中，验证后创建请求作用域。</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

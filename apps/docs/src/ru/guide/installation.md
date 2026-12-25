@@ -56,15 +56,16 @@ import { Container } from 'jsr:@inferdi/inferdi'
 | Deno | 1.42+ для `deno add` из JSR |
 | TypeScript | 5.2 или новее |
 
-Минимальные версии Node.js по манифестам пакетов InferDI
+Минимальные версии Node.js для InferDI и установленных версий фреймворков
 
 | InferDI | Node.js |
 | --- | --- |
 | `@inferdi/inferdi`, [React](../adapters/react) | 16+ |
-| [Hono](../adapters/hono) (среда предоставляет Fetch API) | 16.9+ |
+| [Hono 4](../adapters/hono) (среда предоставляет Fetch API) | 16.9+ |
+| [Hono 5](../adapters/hono) | 22.12+ |
 | [Koa](../adapters/koa), [Express](../adapters/express) | 18+ |
 | [Fastify](../adapters/fastify), [Elysia 1](../adapters/elysia) (`^1.4.20`) | 20+ |
-| [Elysia 2](../adapters/elysia2) (`2.0.0-rc.7`) | 22.18+ |
+| [Elysia 2](../adapters/elysia2) (`^2.0.0-rc.7`) | 22.18+ |
 
 На версиях Node без нативных `Symbol.dispose` и `Symbol.asyncDispose` InferDI при импорте устанавливает полифил символов, чтобы `using` и `await using` продолжали работать.
 
@@ -81,7 +82,7 @@ import { Container } from 'jsr:@inferdi/inferdi'
 ### React
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
 ### Fastify
@@ -93,8 +94,10 @@ pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ### Hono
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+Для Hono 4 используйте `hono@^4` с теми же пакетами InferDI. Требования к TypeScript и совместимость с JSR описаны в [руководстве по адаптеру Hono](../adapters/hono).
 
 ### Koa
 
@@ -119,7 +122,7 @@ pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ### Elysia 2
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 ```
 
 Для Elysia выберите команду по версии фреймворка. В [руководстве по Elysia 2](../adapters/elysia2) указаны проверенные с rc.7 версии HTTP-адаптера Node и Bun.

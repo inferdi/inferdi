@@ -1,13 +1,13 @@
 # Адаптер Elysia 2
 
-`@inferdi/elysia2` подключает InferDI к Elysia `2.0.0-rc.7`. Плагин создаёт скоуп после валидации входных данных, предоставляет его как `di.scope` и освобождает через хук Elysia `defer`. Для Elysia `^1.4.20` используйте [адаптер Elysia 1 (`@inferdi/elysia`)](./elysia).
+`@inferdi/elysia2` подключает InferDI к Elysia `^2.0.0-rc.7`. Плагин создаёт скоуп после валидации входных данных, предоставляет его как `di.scope` и освобождает через хук Elysia `defer`. Для Elysia `^1.4.20` используйте [адаптер Elysia 1 (`@inferdi/elysia`)](./elysia).
 
 ## Установка
 
-Требуются InferDI `^7.0.0`, точная версия peer-зависимости `elysia@2.0.0-rc.7` и TypeScript 5.7 или новее. Минимальная версия Node.js — 22.18. Для HTTP-сервера на Node используйте проверенный адаптер `@elysia/node@2.0.0-rc.2`. Плагин также проверен на Bun 1.4.5.
+Требуются InferDI `^7.0.0`, peer-зависимость `elysia@^2.0.0-rc.7` и TypeScript 5.7 или новее. Минимальная версия Node.js — 22.18. Для HTTP-сервера на Node используйте проверенный адаптер `@elysia/node@2.0.0-rc.2`. Плагин также проверен на Bun 1.4.5. Проверены RC.7, RC.9–RC.13.
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 # Для HTTP-сервера на Node
 pnpm add @elysia/node@2.0.0-rc.2
 ```

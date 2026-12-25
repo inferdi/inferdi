@@ -1,13 +1,13 @@
 # Elysia 2 适配器
 
-`@inferdi/elysia2` 将 InferDI 接入 Elysia `2.0.0-rc.7`。插件在输入验证通过后创建请求作用域，通过 `di.scope` 提供该作用域，并使用 Elysia 的 `defer` 钩子清理。Elysia `^1.4.20` 请使用 [Elysia 1 适配器（`@inferdi/elysia`）](./elysia)。
+`@inferdi/elysia2` 将 InferDI 接入 Elysia `^2.0.0-rc.7`。插件在输入验证通过后创建请求作用域，通过 `di.scope` 提供该作用域，并使用 Elysia 的 `defer` 钩子清理。Elysia `^1.4.20` 请使用 [Elysia 1 适配器（`@inferdi/elysia`）](./elysia)。
 
 ## 安装
 
-需要 InferDI `^7.0.0`、精确版本的 peer 依赖 `elysia@2.0.0-rc.7` 和 TypeScript 5.7 或更高版本。Node.js 最低版本为 22.18。运行 Node HTTP 服务器时，使用经过测试的 `@elysia/node@2.0.0-rc.2`。插件也在 Bun 1.4.5 上通过了测试。
+需要 InferDI `^7.0.0`、peer 依赖 `elysia@^2.0.0-rc.7` 和 TypeScript 5.7 或更高版本。Node.js 最低版本为 22.18。运行 Node HTTP 服务器时，使用经过测试的 `@elysia/node@2.0.0-rc.2`。插件也在 Bun 1.4.5 上通过了测试。 已验证 RC.7、RC.9–RC.13。
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 # Node HTTP 服务器
 pnpm add @elysia/node@2.0.0-rc.2
 ```

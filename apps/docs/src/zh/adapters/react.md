@@ -5,10 +5,24 @@
 ## 安装
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
-需要 React 19 系列中的 `19.2.8` 或更高版本。适配器不导入 `react-dom`，应用可以继续自行选择 renderer。 经典 SSR 支持 Node.js 16+。TypeScript 需要 5.2 或更高版本。
+需要 React 19 系列中的 `19.2.0` 或更高版本。适配器不导入 `react-dom`，应用可以继续自行选择 renderer。 经典 SSR 支持 Node.js 16+。TypeScript 需要 5.2 或更高版本。 托管作用域的 Provider 使用 React 19.2 引入的 `useEffectEvent`。
+
+从 JSR 安装时，由于 [JSR 不支持 peer dependencies](https://github.com/jsr-io/jsr/issues/880)，React 会成为普通依赖。更改版本时可能残留第二份 React，导致 `Invalid hook call`。使用 pnpm 10 时，在根目录的 `package.json` 中通过 `pnpm.overrides` 指定应用使用的 React 版本，并确保与 `react-dom` 的版本一致。
+
+```json
+{
+  "pnpm": {
+    "overrides": {
+      "react": "19.2.8"
+    }
+  }
+}
+```
+
+更新配置后，运行 `pnpm install`。
 
 ## 绑定精确的容器类型
 

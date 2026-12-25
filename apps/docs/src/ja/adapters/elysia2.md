@@ -1,13 +1,13 @@
 # Elysia 2 アダプター
 
-`@inferdi/elysia2` は InferDI を Elysia `2.0.0-rc.7` に接続します。入力の検証後にリクエストスコープを作成し、`di.scope` で公開して、Elysia の `defer` フックで破棄します。Elysia `^1.4.20` では [Elysia 1 アダプター（`@inferdi/elysia`）](./elysia)を使用してください。
+`@inferdi/elysia2` は InferDI を Elysia `^2.0.0-rc.7` に接続します。入力の検証後にリクエストスコープを作成し、`di.scope` で公開して、Elysia の `defer` フックで破棄します。Elysia `^1.4.20` では [Elysia 1 アダプター（`@inferdi/elysia`）](./elysia)を使用してください。
 
 ## インストール
 
-InferDI `^7.0.0`、バージョンを固定したピア依存関係 `elysia@2.0.0-rc.7`、TypeScript 5.7 以降が必要です。Node.js の最小バージョンは 22.18 です。Node の HTTP サーバーには動作確認済みの `@elysia/node@2.0.0-rc.2` を使用してください。Bun 1.4.5 でも動作を確認しています。
+InferDI `^7.0.0`、ピア依存関係 `elysia@^2.0.0-rc.7`、TypeScript 5.7 以降が必要です。Node.js の最小バージョンは 22.18 です。Node の HTTP サーバーには動作確認済みの `@elysia/node@2.0.0-rc.2` を使用してください。Bun 1.4.5 でも動作を確認しています。 RC.7、RC.9〜RC.13 で動作を確認しています。
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 # Node の HTTP サーバーを使う場合
 pnpm add @elysia/node@2.0.0-rc.2
 ```

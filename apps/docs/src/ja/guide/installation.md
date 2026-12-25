@@ -56,15 +56,16 @@ Deno で JSR から直接インポートする場合、開発診断には `jsr:@
 | Deno | JSR パッケージを `deno add` で追加する場合は 1.42 以降 |
 | TypeScript | 5.2 以降          |
 
-InferDI パッケージが指定する Node.js の最低バージョン
+InferDI とインストール済みフレームワークに必要な Node.js の最低バージョン
 
 | InferDI | Node.js |
 | --- | --- |
 | `@inferdi/inferdi`, [React](../adapters/react) | 16+ |
-| [Hono](../adapters/hono)（ホストが Fetch API を提供） | 16.9+ |
+| [Hono 4](../adapters/hono)（ホストが Fetch API を提供） | 16.9+ |
+| [Hono 5](../adapters/hono) | 22.12+ |
 | [Koa](../adapters/koa), [Express](../adapters/express) | 18+ |
 | [Fastify](../adapters/fastify), [Elysia 1](../adapters/elysia) (`^1.4.20`) | 20+ |
-| [Elysia 2](../adapters/elysia2) (`2.0.0-rc.7`) | 22.18+ |
+| [Elysia 2](../adapters/elysia2) (`^2.0.0-rc.7`) | 22.18+ |
 
 ネイティブの `Symbol.dispose` および `Symbol.asyncDispose` より前の Node バージョンでは、InferDI はインポート時にシンボルのポリフィルをインストールするため、Explicit Resource Management の相互運用が引き続き機能します。
 
@@ -81,7 +82,7 @@ InferDI パッケージが指定する Node.js の最低バージョン
 ### React
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
 ### Fastify
@@ -93,8 +94,10 @@ pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ### Hono
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+Hono 4 の場合は同じ InferDI パッケージと `hono@^4` を使用してください。TypeScript と JSR の互換性については [Hono アダプターガイド](../adapters/hono) を参照してください。
 
 ### Koa
 
@@ -119,7 +122,7 @@ pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ### Elysia 2
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 ```
 
 Elysia は、使用するバージョンに対応したコマンドを実行してください。rc.7 で動作確認済みの Node HTTP アダプターと Bun のバージョンは [Elysia 2 ガイド](../adapters/elysia2)に記載しています。

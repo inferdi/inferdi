@@ -22,7 +22,7 @@ For CommonJS, copy [`node-commonjs.cjs`](./javascript/node-commonjs.cjs) instead
 | Use case | Source files |
 | --- | --- |
 | JavaScript | [Node ESM](./javascript/node-esm.mjs) · [CommonJS](./javascript/node-commonjs.cjs) · [Browser with Vite](./javascript/browser-vite.js) |
-| HTTP request scopes | [Fastify](./backend/fastify.ts) · [Hono](./backend/hono.ts) · [Express](./backend/express.ts) · [Koa](./backend/koa.ts) · [Elysia 1](./backend/elysia.ts) · [Elysia 2 RC.7](./backend/elysia2.ts) |
+| HTTP request scopes | [Fastify](./backend/fastify.ts) · [Hono](./backend/hono.ts) · [Express](./backend/express.ts) · [Koa](./backend/koa.ts) · [Elysia 1](./backend/elysia.ts) · [Elysia 2](./backend/elysia2.ts) |
 | RPC and GraphQL | [tRPC](./api-layers/trpc.ts) · [Apollo Server](./api-layers/apollo-server.ts) · [GraphQL Yoga](./api-layers/graphql-yoga.ts) |
 | Server actions and loaders | [Next.js App Router](./fullstack/next-app-router.ts) · [Remix](./fullstack/remix.ts) |
 | HTTP runtimes | [Node.js](./runtimes-edge/node-http.ts) · [Bun](./runtimes-edge/bun-serve.ts) · [Deno](./runtimes-edge/deno-http.ts) |
@@ -59,4 +59,4 @@ corepack pnpm install --frozen-lockfile
 corepack pnpm run examples:typecheck
 ```
 
-This checks [`container.ts`](./_shared/container.ts) and [`testing.ts`](./_shared/testing.ts) against the local core source. The [TypeScript configuration](./tsconfig.shared.json) excludes the framework snippets because the workspace does not install every framework dependency.
+This checks [`container.ts`](./_shared/container.ts), [`testing.ts`](./_shared/testing.ts), and [`backend/hono.ts`](./backend/hono.ts) against the local core and Hono adapter source. The Hono CI matrix checks the example with both Hono 4 and 5. The other framework snippets need their own application dependencies.

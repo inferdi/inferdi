@@ -87,7 +87,7 @@ Eight rounds, each with a fresh process per implementation. Tinybench 2.9.0 used
 
 ## Framework integrations
 
-Use the same services in [React](https://inferdi.com/adapters/react) components or give each HTTP request its own scope with [Fastify](https://inferdi.com/adapters/fastify), [Hono](https://inferdi.com/adapters/hono), [Express](https://inferdi.com/adapters/express), [Koa](https://inferdi.com/adapters/koa), [Elysia 1](https://inferdi.com/adapters/elysia) or [Elysia 2](https://inferdi.com/adapters/elysia2).
+Use the same services in [React](https://inferdi.com/adapters/react) components or give each HTTP request its own scope with [Fastify](https://inferdi.com/adapters/fastify), [Hono 4 and 5](https://inferdi.com/adapters/hono), [Express](https://inferdi.com/adapters/express), [Koa](https://inferdi.com/adapters/koa), [Elysia 1](https://inferdi.com/adapters/elysia) or [Elysia 2](https://inferdi.com/adapters/elysia2).
 
 ---
 

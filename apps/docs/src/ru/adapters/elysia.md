@@ -2,7 +2,7 @@
 
 [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) интегрирует InferDI с Elysia `^1.4.20`. В режиме с отдельным скоупом на запрос плагин создаёт скоуп, добавляет его в контекст Elysia и освобождает в `onAfterResponse`. Пользовательские обработчики ошибок также могут обращаться к этому скоупу.
 
-Для Elysia `2.0.0-rc.7` используйте [адаптер Elysia 2 (`@inferdi/elysia2`)](./elysia2).
+Для Elysia `^2.0.0-rc.7` используйте [адаптер Elysia 2 (`@inferdi/elysia2`)](./elysia2).
 
 ## Установка
 

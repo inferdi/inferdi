@@ -199,7 +199,7 @@ Die Adapter für Fastify, Hono, Koa, Express und beide Elysia-Versionen haben di
 - die strukturellen Helfertypen `InferdiScope`, `InferdiRoot` und `InferdiScopeOf`
 - frameworkspezifische Options- und Kontexttypen
 
-Beide Elysia-Adapter exportieren `inferdiElysia`. Der [Elysia-1-Adapter (`@inferdi/elysia`)](../adapters/elysia) für Elysia `^1.4.20` stellt den Container unter `context.di` bereit. Der [Elysia-2-Adapter (`@inferdi/elysia2`)](../adapters/elysia2) für `2.0.0-rc.7` stellt ihn unter `context.di.scope` bereit und exportiert für das Feld den Typ `InferdiElysiaBinding`.
+Beide Elysia-Adapter exportieren `inferdiElysia`. Der [Elysia-1-Adapter (`@inferdi/elysia`)](../adapters/elysia) für Elysia `^1.4.20` stellt den Container unter `context.di` bereit. Der [Elysia-2-Adapter (`@inferdi/elysia2`)](../adapters/elysia2) für `^2.0.0-rc.7` stellt ihn unter `context.di.scope` bereit und exportiert für das Feld den Typ `InferdiElysiaBinding`.
 
 ### React-Adapter
 

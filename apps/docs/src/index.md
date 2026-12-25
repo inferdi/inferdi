@@ -51,11 +51,11 @@ const users = container.get('users')
 <div class="adapter-grid">
   <a href="/adapters/react"><img src="/react.png" alt=""><strong>React 19</strong><span>Typed context, Suspense hooks, and managed scopes.</span></a>
   <a href="/adapters/fastify"><img src="/fastify.png" alt=""><strong>Fastify 5</strong><span>One typed scope per request with lifecycle cleanup.</span></a>
-  <a href="/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>Typed context variables for Workers, Bun, and Node.</span></a>
+  <a href="/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4 / 5</strong><span>Typed context variables for Workers, Bun, and Node.</span></a>
   <a href="/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>Request scopes that follow the middleware lifecycle.</span></a>
   <a href="/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>Typed request scopes for middleware and routes.</span></a>
   <a href="/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Request scopes for Elysia ^1.4.20, with validated setup.</span></a>
-  <a href="/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Request scopes after validation, with Elysia 2.0.0-rc.7.</span></a>
+  <a href="/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Request scopes after validation, with Elysia ^2.0.0-rc.7.</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

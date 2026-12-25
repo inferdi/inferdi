@@ -5,10 +5,24 @@
 ## Instalación
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
-Se requiere React `19.2.8` o posterior dentro de React 19. El adaptador no importa `react-dom`, por lo que la aplicación conserva el control del renderer. Node.js 16+ para SSR clásico y TypeScript 5.2+.
+Se requiere React `19.2.0` o posterior dentro de React 19. El adaptador no importa `react-dom`, por lo que la aplicación conserva el control del renderer. Node.js 16+ para SSR clásico y TypeScript 5.2+. El proveedor de scopes gestionados usa `useEffectEvent`, disponible desde React 19.2.
+
+Al instalar desde JSR, React es una dependencia directa porque [JSR no admite peer dependencies](https://github.com/jsr-io/jsr/issues/880). Un cambio de versión puede dejar una segunda copia de React instalada y provocar `Invalid hook call`. Con pnpm 10, configura `pnpm.overrides` en el `package.json` raíz con la versión de React de tu aplicación, que debe coincidir con la de `react-dom`.
+
+```json
+{
+  "pnpm": {
+    "overrides": {
+      "react": "19.2.8"
+    }
+  }
+}
+```
+
+Ejecuta `pnpm install` después de actualizar el override.
 
 ## Vincular un tipo exacto de contenedor
 

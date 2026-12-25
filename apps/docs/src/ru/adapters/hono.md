@@ -1,12 +1,16 @@
 # Адаптер Hono
 
-[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) добавляет middleware для Hono v4. При каждом вызове middleware создаётся один скоуп запроса. Он доступен через переменные контекста Hono и освобождается после завершения цепочки обработчиков маршрута.
+[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) добавляет middleware для Hono v4 и v5. При каждом вызове middleware создаётся один скоуп запроса. Он доступен через переменные контекста Hono и освобождается после завершения цепочки обработчиков маршрута.
 
 ## Установка
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+Для Hono 4 установите `hono@^4`. Для JSR используйте `jsr:@inferdi/hono` с Hono 4 и `jsr:@inferdi/hono/v5` с Hono 5. При запуске на Node.js Hono 5 требует версию 22.12 или новее, а Hono 4 — версию 16.9 или новее с Fetch API, предоставляемыми средой исполнения.
+
+TypeScript 5.2+ работает с `skipLibCheck`. Для полной проверки актуальных деклараций Hono требуется TypeScript 5.7+. Для ESM используйте `moduleResolution: Bundler`, `Node16` или `NodeNext`. Для CommonJS с Hono 5 используйте TypeScript 5.8+ и `module: NodeNext`.
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -106,6 +110,8 @@ const app = new Hono<AppEnv>()
 
 Функции потоковой передачи Hono могут вернуть `Response` до завершения обработчика потока. В таких маршрутах вызывайте `skipInferdiDispose(c)` и освобождайте скоуп при завершении потока.
 
+В примере предполагается, что сервис `events` с методом `subscribe()` зарегистрирован в графе.
+
 ```ts
 import { stream } from 'hono/streaming'
 import { skipInferdiDispose } from '@inferdi/hono'
@@ -130,4 +136,6 @@ app.get('/events', (c) => {
 
 Ошибка маршрута, которую видит адаптер, отменяет skip. Настройка `autoDispose` по-прежнему действует. Skip охватывает все экземпляры middleware InferDI в одном контексте Hono. Освобождайте каждый удержанный скоуп на своей границе завершения.
 
-Одиночный литеральный ключ гарантирует наличие скоупа. Для union, широкого `string` или шаблонного ключа проверяйте наличие значения. Для работы на Node.js 16.9 и выше хост должен предоставлять Fetch API. При использовании `@hono/node-server` учитывайте требования этого пакета к Node.js.
+Hono 4 пробрасывает выброшенные значения, не являющиеся экземплярами `Error`, наружу из запроса. Hono 5 передаёт `Error` в `onError`, сохраняя исходное значение в `error.cause`. В обеих версиях действуют одинаковые правила владения скоупом.
+
+Одиночный литеральный ключ гарантирует наличие скоупа. Для union, широкого `string` или шаблонного ключа проверяйте наличие значения. При использовании `@hono/node-server` учитывайте требования этого пакета к Node.js.

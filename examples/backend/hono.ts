@@ -8,7 +8,8 @@ import {
   type RequestContainer
 } from '../_shared/container.js'
 
-const root = buildRootContainer()
+// The request middleware owns its scopes. Call await root.dispose() on server shutdown.
+export const root = buildRootContainer()
 type AppEnv = InferdiHonoScopeEnv<RequestContainer>
 
 export const app = new Hono<AppEnv>()

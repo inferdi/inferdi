@@ -1,6 +1,6 @@
 {
   "name": "@inferdi/elysia2",
-  "version": "7.0.1",
+  "version": "7.0.2",
   "description": "Elysia 2 request-scope plugin for InferDI.",
   "keywords": [
     "typescript",
@@ -55,7 +55,7 @@
   },
   "peerDependencies": {
     "@inferdi/inferdi": "^7.0.0",
-    "elysia": "2.0.0-rc.7"
+    "elysia": "^2.0.0-rc.7"
   },
   "devDependencies": {
     "@elysia/node": "2.0.0-rc.2",

@@ -200,7 +200,7 @@ Fastify、Hono、Koa、Express 和两个 Elysia 适配器均提供以下导出�
 - 结构化的 `InferdiScope`、`InferdiRoot` 和 `InferdiScopeOf` 辅助类型
 - 框架专属的选项与上下文辅助类型
 
-两个 Elysia 适配器都导出 `inferdiElysia`。[Elysia 1 适配器（`@inferdi/elysia`）](../adapters/elysia)用于 Elysia `^1.4.20`，通过 `context.di` 提供容器。[Elysia 2 适配器（`@inferdi/elysia2`）](../adapters/elysia2)用于 `2.0.0-rc.7`，通过 `context.di.scope` 提供容器，并为该字段导出 `InferdiElysiaBinding` 类型。
+两个 Elysia 适配器都导出 `inferdiElysia`。[Elysia 1 适配器（`@inferdi/elysia`）](../adapters/elysia)用于 Elysia `^1.4.20`，通过 `context.di` 提供容器。[Elysia 2 适配器（`@inferdi/elysia2`）](../adapters/elysia2)用于 `^2.0.0-rc.7`，通过 `context.di.scope` 提供容器，并为该字段导出 `InferdiElysiaBinding` 类型。
 
 ### React 适配器
 

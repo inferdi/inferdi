@@ -199,7 +199,7 @@ Development отклоняет коллизии с видимыми регист
 - структурные `InferdiScope`, `InferdiRoot`, `InferdiScopeOf`
 - типы опций и вспомогательные типы для конкретного фреймворка
 
-Оба адаптера Elysia экспортируют `inferdiElysia`. [Адаптер Elysia 1 (`@inferdi/elysia`)](../adapters/elysia) для Elysia `^1.4.20` помещает контейнер в `context.di`. [Адаптер Elysia 2 (`@inferdi/elysia2`)](../adapters/elysia2) для `2.0.0-rc.7` предоставляет его через `context.di.scope` и экспортирует тип поля `InferdiElysiaBinding`.
+Оба адаптера Elysia экспортируют `inferdiElysia`. [Адаптер Elysia 1 (`@inferdi/elysia`)](../adapters/elysia) для Elysia `^1.4.20` помещает контейнер в `context.di`. [Адаптер Elysia 2 (`@inferdi/elysia2`)](../adapters/elysia2) для `^2.0.0-rc.7` предоставляет его через `context.di.scope` и экспортирует тип поля `InferdiElysiaBinding`.
 
 ### React-адаптер
 

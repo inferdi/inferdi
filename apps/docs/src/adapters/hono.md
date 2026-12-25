@@ -1,12 +1,16 @@
 # Hono Adapter
 
-[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) is Hono v4 middleware. It creates one request scope per middleware invocation, exposes it through Hono context variables, and disposes it after the bounded route pipeline completes.
+[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) is middleware for Hono v4 and v5. It creates one request scope per middleware invocation, exposes it through Hono context variables, and disposes it after the bounded route pipeline completes.
 
 ## Install
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+For Hono 4, install `hono@^4` instead. For JSR, use `jsr:@inferdi/hono` with Hono 4 and `jsr:@inferdi/hono/v5` with Hono 5. On Node.js, Hono 5 requires version 22.12 or later. Hono 4 requires version 16.9 or later with host-provided Fetch APIs.
+
+TypeScript 5.2+ works with `skipLibCheck`. Full checking of current Hono declarations requires TypeScript 5.7+. Use `moduleResolution: Bundler`, `Node16` or `NodeNext` for ESM. For CommonJS with Hono 5, use TypeScript 5.8+ and `module: NodeNext`.
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -106,6 +110,8 @@ The adapter does not globally augment Hono's `ContextVariableMap`, so missing mi
 
 Hono streaming helpers can return a `Response` before the stream callback finishes. Call `skipInferdiDispose(c)` and dispose the scope from the stream lifecycle.
 
+The example assumes an `events` service with `subscribe()` is registered in the graph.
+
 ```ts
 import { stream } from 'hono/streaming'
 import { skipInferdiDispose } from '@inferdi/hono'
@@ -130,4 +136,6 @@ app.get('/events', (c) => {
 
 A route error the adapter observes overrides a skip, while `autoDispose` still applies. A skip covers every InferDI middleware instance on the same Hono context. Dispose each retained scope at your own completion boundary.
 
-A single literal key gives a required slot. With a union, broad string or template-pattern key, check the optional slot before use. Node.js 16.9 or later requires a host that supplies Fetch APIs. If you use `@hono/node-server`, follow that package’s Node.js requirements.
+Hono 4 propagates thrown non-Error values out of the request. Hono 5 passes an `Error` to `onError`, with the original value in `error.cause`. The same scope ownership rules apply in both versions.
+
+A single literal key gives a required slot. With a union, broad string or template-pattern key, check the optional slot before use. If you use `@hono/node-server`, follow that package’s Node.js requirements.

@@ -229,7 +229,7 @@ Todos los paquetes publicados de InferDI comparten la misma versión:
 - [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)
 - [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express)
 - [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) (Elysia `^1.4.20`)
-- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `2.0.0-rc.7`)
+- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `^2.0.0-rc.7`)
 - [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)
 
 Al actualizar los adaptadores, mantén el paquete del adaptador y [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) en versiones major coincidentes.

@@ -56,15 +56,16 @@ import { Container } from 'jsr:@inferdi/inferdi'
 | Deno | 通过 JSR 执行 `deno add` 需要 1.42+ |
 | TypeScript | 5.2 或更高版本 |
 
-InferDI 各包声明的最低 Node.js 版本
+InferDI 和已安装框架所需的最低 Node.js 版本
 
 | InferDI | Node.js |
 | --- | --- |
 | `@inferdi/inferdi`, [React](../adapters/react) | 16+ |
-| [Hono](../adapters/hono)（宿主提供 Fetch API） | 16.9+ |
+| [Hono 4](../adapters/hono)（宿主提供 Fetch API） | 16.9+ |
+| [Hono 5](../adapters/hono) | 22.12+ |
 | [Koa](../adapters/koa), [Express](../adapters/express) | 18+ |
 | [Fastify](../adapters/fastify), [Elysia 1](../adapters/elysia) (`^1.4.20`) | 20+ |
-| [Elysia 2](../adapters/elysia2) (`2.0.0-rc.7`) | 22.18+ |
+| [Elysia 2](../adapters/elysia2) (`^2.0.0-rc.7`) | 22.18+ |
 
 在原生 `Symbol.dispose` 和 `Symbol.asyncDispose` 出现之前的 Node 版本上，InferDI 会在导入时安装一个 symbol polyfill，使显式资源管理（Explicit Resource Management）的互操作仍能正常工作。
 
@@ -81,7 +82,7 @@ InferDI 各包声明的最低 Node.js 版本
 ### React
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
 ### Fastify
@@ -93,8 +94,10 @@ pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ### Hono
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+使用 Hono 4 时，请将框架依赖改为 `hono@^4`，InferDI 包保持相同。有关 TypeScript 和 JSR 的兼容性，请参阅 [Hono 适配器指南](../adapters/hono)。
 
 ### Koa
 
@@ -119,7 +122,7 @@ pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ### Elysia 2
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 ```
 
 请根据 Elysia 版本选择对应的命令。[Elysia 2 指南](../adapters/elysia2)列出了与 rc.7 一起测试的 Node HTTP 适配器和 Bun 版本。

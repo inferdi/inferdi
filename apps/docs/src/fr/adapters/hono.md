@@ -1,12 +1,16 @@
 # Adaptateur Hono
 
-[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) est un middleware Hono v4. Il crée un scope par invocation, l’expose dans les variables de contexte Hono et le libère une fois le traitement de la route terminé.
+[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) est un middleware Hono v4 et v5. Il crée un scope par invocation, l’expose dans les variables de contexte Hono et le libère une fois le traitement de la route terminé.
 
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+Pour Hono 4, installez `hono@^4`. Pour JSR, utilisez `jsr:@inferdi/hono` avec Hono 4 et `jsr:@inferdi/hono/v5` avec Hono 5. Sous Node.js, Hono 5 nécessite la version 22.12 ou ultérieure. Hono 4 nécessite la version 16.9 ou ultérieure avec les API Fetch fournies par le runtime.
+
+TypeScript 5.2+ fonctionne avec `skipLibCheck`. La vérification complète des déclarations Hono actuelles nécessite TypeScript 5.7+. Pour ESM, utilisez `moduleResolution: Bundler`, `Node16` ou `NodeNext`. Pour CommonJS avec Hono 5, utilisez TypeScript 5.8+ et `module: NodeNext`.
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -106,6 +110,8 @@ L’adaptateur n’augmente pas globalement `ContextVariableMap` de Hono : l’a
 
 Les utilitaires de streaming Hono peuvent renvoyer une `Response` avant la fin du callback de flux. Appelle `skipInferdiDispose(c)` et libère le scope dans le cycle de vie du flux.
 
+Cet exemple suppose qu’un service `events` doté de `subscribe()` est enregistré dans le graphe.
+
 ```ts
 import { stream } from 'hono/streaming'
 import { skipInferdiDispose } from '@inferdi/hono'
@@ -130,4 +136,6 @@ app.get('/events', (c) => {
 
 Une erreur de route observée annule le skip. `autoDispose` reste applicable. Un skip couvre toutes les instances du middleware InferDI sur le même contexte Hono. Libère chaque scope conservé à la fin de ton propre traitement.
 
-Une clé littérale unique garantit la présence du scope. Avec une clé dynamique, vérifiez sa présence. Sous Node.js 16.9 ou ultérieur, l’hôte doit fournir les API Fetch. Si vous utilisez `@hono/node-server`, respectez aussi les exigences Node.js de ce paquet.
+Hono 4 propage hors de la requête les valeurs levées qui ne sont pas des instances de `Error`. Hono 5 transmet une `Error` à `onError` en conservant la valeur d’origine dans `error.cause`. Les mêmes règles de responsabilité du scope s’appliquent aux deux versions.
+
+Une clé littérale unique garantit la présence du scope. Avec une clé dynamique, vérifiez sa présence. Si vous utilisez `@hono/node-server`, respectez aussi les exigences Node.js de ce paquet.

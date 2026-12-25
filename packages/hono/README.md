@@ -1,4 +1,4 @@
-# InferDI for Hono 4
+# InferDI for Hono 4 and 5
 
 <div align="center">
 
@@ -29,10 +29,13 @@ In a multi-tenant API, each request needs the right tenant ID. Pass it to InferD
 ## Install
 
 ```sh
-pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono@4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
 
-Hono 4 · TypeScript 5.2+ · Node.js 16.9+ with host-provided Fetch APIs when running on Node
+The npm package also supports Hono 4 (`hono@4`). For JSR, use `jsr:@inferdi/hono` with Hono 4 and `jsr:@inferdi/hono/v5` with Hono 5.
+
+On Node.js, Hono 5 requires version 22.12+. Hono 4 requires version 16.9+ with host-provided Fetch APIs.
+TypeScript 5.2+ is supported with `skipLibCheck`. Full checking of current Hono declarations requires TypeScript 5.7+. For CommonJS with Hono 5, use TypeScript 5.8+ and `module: NodeNext`.
 
 **[Connect a request scope to Hono](https://inferdi.com/adapters/hono#request-scope)** · [Declare scope inputs](https://inferdi.com/core/scope-inputs)
 

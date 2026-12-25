@@ -9,12 +9,12 @@
 | Пакет | Фреймворк | Где хранится скоуп | Режим без скоупа запроса |
 | --- | --- | --- | --- |
 | [`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) | Fastify v5 | `request.di` | да |
-| [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) | Hono v4 | `c.var.di` | нет |
+| [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) | Hono v4/v5 | `c.var.di` | нет |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa) | Koa v3 | `ctx.state.di` | нет |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5 | `req.di` | нет |
 | [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | да |
-| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | да |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react) | React 19.2.8+ | Контекст React | внешний `Provider` |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `^2.0.0-rc.7` | `context.di.scope` | да |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react) | React 19.2+ | Контекст React | внешний `Provider` |
 
 React использует жизненный цикл компонента. Внешний `Provider` никогда не освобождает переданный контейнер. Управляемый `ScopeProvider` создаёт дочерний скоуп после фиксации изменений React (commit) и всегда освобождает его. Подробнее на странице [React-адаптера](./react).
 

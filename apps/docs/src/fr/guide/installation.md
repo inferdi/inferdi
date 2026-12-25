@@ -56,15 +56,16 @@ Pour les imports directs depuis JSR dans Deno, utilise `jsr:@inferdi/inferdi/dev
 | Deno | 1.42+ pour `deno add` avec JSR |
 | TypeScript | 5.2 |
 
-Versions minimales de Node.js déclarées par les paquets InferDI
+Versions minimales de Node.js pour InferDI et les versions installées des frameworks
 
 | InferDI | Node.js |
 | --- | --- |
 | `@inferdi/inferdi`, [React](../adapters/react) | 16+ |
-| [Hono](../adapters/hono) (l’hôte fournit les API Fetch) | 16.9+ |
+| [Hono 4](../adapters/hono) (l’hôte fournit les API Fetch) | 16.9+ |
+| [Hono 5](../adapters/hono) | 22.12+ |
 | [Koa](../adapters/koa), [Express](../adapters/express) | 18+ |
 | [Fastify](../adapters/fastify), [Elysia 1](../adapters/elysia) (`^1.4.20`) | 20+ |
-| [Elysia 2](../adapters/elysia2) (`2.0.0-rc.7`) | 22.18+ |
+| [Elysia 2](../adapters/elysia2) (`^2.0.0-rc.7`) | 22.18+ |
 
 Sur les versions de Node dépourvues de `Symbol.dispose` et `Symbol.asyncDispose` natifs, InferDI ajoute ces symboles à l’import grâce à un polyfill, afin de rester compatible avec Explicit Resource Management.
 
@@ -81,7 +82,7 @@ Installe le cœur, le paquet de l’adaptateur et le framework requis comme dép
 ### React
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
 ### Fastify
@@ -93,8 +94,10 @@ pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ### Hono
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+Pour Hono 4, utilisez `hono@^4` avec les mêmes paquets InferDI. Le [guide de l’adaptateur Hono](../adapters/hono) décrit la compatibilité avec TypeScript et JSR.
 
 ### Koa
 
@@ -119,7 +122,7 @@ pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ### Elysia 2
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 ```
 
 Pour Elysia, exécute la commande correspondant à ta version. Le [guide Elysia 2](../adapters/elysia2) indique les versions de l’adaptateur HTTP pour Node et de Bun testées avec rc.7.

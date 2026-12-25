@@ -202,7 +202,7 @@ Fastify, Hono, Koa, Express, and both Elysia adapters export the following.
 - structural `InferdiScope`, `InferdiRoot`, and `InferdiScopeOf` helpers
 - framework-specific option and context helper types
 
-Both Elysia adapters export `inferdiElysia`. The [Elysia 1 adapter (`@inferdi/elysia`)](../adapters/elysia) for Elysia `^1.4.20` exposes the container at `context.di`. The [Elysia 2 adapter (`@inferdi/elysia2`)](../adapters/elysia2) for `2.0.0-rc.7` exposes it at `context.di.scope` and exports the `InferdiElysiaBinding` type for that slot.
+Both Elysia adapters export `inferdiElysia`. The [Elysia 1 adapter (`@inferdi/elysia`)](../adapters/elysia) for Elysia `^1.4.20` exposes the container at `context.di`. The [Elysia 2 adapter (`@inferdi/elysia2`)](../adapters/elysia2) for `^2.0.0-rc.7` exposes it at `context.di.scope` and exports the `InferdiElysiaBinding` type for that slot.
 
 ### React Adapter
 

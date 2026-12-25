@@ -51,11 +51,11 @@ const users = container.get('users')
 <div class="adapter-grid">
   <a href="/de/adapters/react"><img src="/react.png" alt=""><strong>React 19</strong><span>Typisierter Kontext, Suspense-Hooks und verwaltete Scopes.</span></a>
   <a href="/de/adapters/fastify"><img src="/fastify.png" alt=""><strong>Fastify 5</strong><span>Ein typisierter Scope je Anfrage mit Freigabe im Lebenszyklus.</span></a>
-  <a href="/de/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>Typisierte Kontextvariablen für Workers, Bun und Node.</span></a>
+  <a href="/de/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4 / 5</strong><span>Typisierte Kontextvariablen für Workers, Bun und Node.</span></a>
   <a href="/de/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>Request-Scopes entlang des Middleware-Lebenszyklus.</span></a>
   <a href="/de/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>Typisierte Request-Scopes für Middleware und Routen.</span></a>
   <a href="/de/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Request-Scopes für Elysia ^1.4.20 mit Setup nach der Validierung.</span></a>
-  <a href="/de/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Request-Scopes nach der Validierung mit Elysia 2.0.0-rc.7.</span></a>
+  <a href="/de/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Request-Scopes nach der Validierung mit Elysia ^2.0.0-rc.7.</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

@@ -2,7 +2,7 @@
 
 [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) 是一个 Elysia `^1.4.20` 插件。在作用域模式下，它创建一个请求作用域，将其暴露在 Elysia 上下文上，使其对用户的错误处理器保持可用，并从 `onAfterResponse` 中释放它。
 
-Elysia `2.0.0-rc.7` 请使用 [Elysia 2 适配器（`@inferdi/elysia2`）](./elysia2)。
+Elysia `^2.0.0-rc.7` 请使用 [Elysia 2 适配器（`@inferdi/elysia2`）](./elysia2)。
 
 ## 安装
 

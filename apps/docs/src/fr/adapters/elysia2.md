@@ -1,13 +1,13 @@
 # Adaptateur pour Elysia 2
 
-`@inferdi/elysia2` relie InferDI à Elysia `2.0.0-rc.7`. Il crée un scope après validation des entrées, l’expose sous `di.scope` et le libère via le hook `defer` d’Elysia. Pour Elysia `^1.4.20`, utilise l’[adaptateur pour Elysia 1 (`@inferdi/elysia`)](./elysia).
+`@inferdi/elysia2` relie InferDI à Elysia `^2.0.0-rc.7`. Il crée un scope après validation des entrées, l’expose sous `di.scope` et le libère via le hook `defer` d’Elysia. Pour Elysia `^1.4.20`, utilise l’[adaptateur pour Elysia 1 (`@inferdi/elysia`)](./elysia).
 
 ## Installation
 
-L’adaptateur requiert InferDI `^7.0.0`, la version exacte `elysia@2.0.0-rc.7` comme dépendance pair et TypeScript 5.7 ou ultérieur. La version minimale de Node.js est 22.18. Pour un serveur HTTP sous Node, utilise l’adaptateur testé `@elysia/node@2.0.0-rc.2`. Le plugin a également été testé avec Bun 1.4.5.
+L’adaptateur requiert InferDI `^7.0.0`, la dépendance pair `elysia@^2.0.0-rc.7` et TypeScript 5.7 ou ultérieur. La version minimale de Node.js est 22.18. Pour un serveur HTTP sous Node, utilise l’adaptateur testé `@elysia/node@2.0.0-rc.2`. Le plugin a également été testé avec Bun 1.4.5. Vérifié avec RC.7, RC.9–RC.13.
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 # Pour un serveur HTTP sous Node
 pnpm add @elysia/node@2.0.0-rc.2
 ```

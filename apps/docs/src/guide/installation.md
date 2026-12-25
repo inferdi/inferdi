@@ -56,15 +56,16 @@ For direct JSR imports in Deno, use `jsr:@inferdi/inferdi/development` for diagn
 | Deno | 1.42+ for `deno add` with JSR |
 | TypeScript | 5.2 or newer                     |
 
-Minimum Node.js versions declared by the InferDI packages
+Minimum Node.js versions for InferDI and the installed framework peers
 
 | InferDI | Node.js |
 | --- | --- |
 | Core, [React](../adapters/react) | 16+ |
-| [Hono](../adapters/hono) (host supplies Fetch APIs) | 16.9+ |
+| [Hono 4](../adapters/hono) (host supplies Fetch APIs) | 16.9+ |
+| [Hono 5](../adapters/hono) | 22.12+ |
 | [Koa](../adapters/koa), [Express](../adapters/express) | 18+ |
 | [Fastify](../adapters/fastify), [Elysia 1](../adapters/elysia) (`^1.4.20`) | 20+ |
-| [Elysia 2](../adapters/elysia2) (`2.0.0-rc.7`) | 22.18+ |
+| [Elysia 2](../adapters/elysia2) (`^2.0.0-rc.7`) | 22.18+ |
 
 On Node versions before native `Symbol.dispose` and `Symbol.asyncDispose`, InferDI installs a symbol polyfill on import so Explicit Resource Management interop still works.
 
@@ -81,7 +82,7 @@ Install the core package, the adapter package, and the framework peer:
 ### React
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
 ### Fastify
@@ -93,8 +94,10 @@ pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ### Hono
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+For Hono 4, use `hono@^4` with the same InferDI packages. See the [Hono adapter guide](../adapters/hono) for TypeScript and JSR compatibility.
 
 ### Koa
 
@@ -119,7 +122,7 @@ pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ### Elysia 2
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 ```
 
 For Elysia, run the command for your framework version. The [Elysia 2 guide](../adapters/elysia2) lists the Node HTTP adapter and Bun versions tested with rc.7.

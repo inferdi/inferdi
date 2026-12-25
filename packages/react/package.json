@@ -1,6 +1,6 @@
 {
   "name": "@inferdi/react",
-  "version": "7.0.1",
+  "version": "7.0.2",
   "description": "React 19 provider, hooks, and managed scope adapter for InferDI.",
   "keywords": [
     "typescript",
@@ -65,7 +65,7 @@
   },
   "peerDependencies": {
     "@inferdi/inferdi": "^7.0.0",
-    "react": ">=19.2.8 <20"
+    "react": "^19.2.0"
   },
   "devDependencies": {
     "@inferdi/inferdi": "workspace:*",
@@ -74,7 +74,7 @@
     "@types/react-dom": "^19.3.0",
     "@vitest/coverage-v8": "^4.1.12",
     "esbuild": "0.28.1",
-    "jsdom": "26.1.0",
+    "jsdom": "27.4.0",
     "react": "19.3.1",
     "react-dom": "19.3.1",
     "tsup": "^8.3.0",

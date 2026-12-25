@@ -9,12 +9,12 @@ Die Adapter verwalten den Lebenszyklus von Request-Scopes. Das Kernpaket bleibt 
 | Paket                                                                             | Framework  | Scope-Zugriff | Nur Root |
 |-------------------------------------------------------------------------------------|------------|----------------|----------------|
 | [`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) | Fastify v5 | `request.di`   | ja            |
-| [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4    | `c.var.di`     | nein             |
+| [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4/v5    | `c.var.di`     | nein             |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)         | Koa v3     | `ctx.state.di` | nein             |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5  | `req.di`       | nein             |
 | [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | ja |
-| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | ja |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2.8+   | React-Kontext  | externer `Provider` |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `^2.0.0-rc.7` | `context.di.scope` | ja |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2+   | React-Kontext  | externer `Provider` |
 
 React verwendet den Komponentenlebenszyklus. Ein externer `Provider` gibt seinen Container nie frei; ein verwalteter `ScopeProvider` erstellt den Kind-Scope nach dem Commit und gibt ihn immer frei. Siehe [React-Adapter](./react).
 

@@ -227,7 +227,7 @@ v2 では、すべての登録メソッドに文字列またはシンボルの�
 - [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)
 - [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express)
 - [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) (Elysia `^1.4.20`)
-- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `2.0.0-rc.7`)
+- [`@inferdi/elysia2`](../adapters/elysia2) (Elysia `^2.0.0-rc.7`)
 - [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)
 
 アダプターをアップグレードする際は、アダプターパッケージと [`@inferdi/inferdi`](https://github.com/inferdi/inferdi/tree/main/packages/inferdi) を一致するメジャーバージョンに保ってください。

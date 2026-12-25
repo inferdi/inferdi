@@ -9,12 +9,12 @@ InferDI アダプターは正確なコンテナー型をフレームワーク li
 | パッケージ                                                                               | フレームワーク    | スコープの場所        | ルート専用モード |
 |-------------------------------------------------------------------------------------|------------|----------------|----------|
 | [`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) | Fastify v5 | `request.di`   | あり       |
-| [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4    | `c.var.di`     | なし       |
+| [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono)       | Hono v4/v5    | `c.var.di`     | なし       |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa)         | Koa v3     | `ctx.state.di` | なし       |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5  | `req.di`       | なし       |
 | [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | あり |
-| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | あり |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2.8+   | React context  | 外部 `Provider` |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `^2.0.0-rc.7` | `context.di.scope` | あり |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react)     | React 19.2+   | React context  | 外部 `Provider` |
 
 React は以下の request lifecycle ではなく、コンポーネント lifecycle を使います。外部 `Provider` はコンテナーを dispose せず、managed `ScopeProvider` は commit 後に子 scope を作成して必ず dispose します。詳しくは [React アダプター](./react) を参照してください。
 

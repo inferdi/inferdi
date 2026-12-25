@@ -201,7 +201,7 @@ Fastify、Hono、Koa、Express、および両方の Elysia アダプターは以
 - 構造的な `InferdiScope`、`InferdiRoot`、`InferdiScopeOf` ヘルパー
 - フレームワーク固有のオプションおよびコンテキストのヘルパー型
 
-どちらの Elysia アダプターも `inferdiElysia` をエクスポートします。Elysia `^1.4.20` 用の [Elysia 1 アダプター（`@inferdi/elysia`）](../adapters/elysia)は `context.di` にコンテナーを公開します。`2.0.0-rc.7` 用の [Elysia 2 アダプター（`@inferdi/elysia2`）](../adapters/elysia2)は `context.di.scope` に公開し、そのプロパティ用に `InferdiElysiaBinding` 型をエクスポートします。
+どちらの Elysia アダプターも `inferdiElysia` をエクスポートします。Elysia `^1.4.20` 用の [Elysia 1 アダプター（`@inferdi/elysia`）](../adapters/elysia)は `context.di` にコンテナーを公開します。`^2.0.0-rc.7` 用の [Elysia 2 アダプター（`@inferdi/elysia2`）](../adapters/elysia2)は `context.di.scope` に公開し、そのプロパティ用に `InferdiElysiaBinding` 型をエクスポートします。
 
 ### React アダプター
 

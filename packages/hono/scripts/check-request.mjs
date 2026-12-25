@@ -5,7 +5,7 @@ const require = createRequire(import.meta.url)
 const [fetchHost, honoPeer] = process.argv.slice(2)
 
 // The Node 16 CI host provides Fetch. The adapter has no runtime polyfill.
-if (fetchHost !== undefined) {
+if (fetchHost) {
   const {Request, Response, Headers} = require(fetchHost)
   Object.assign(globalThis, {Request, Response, Headers})
 }

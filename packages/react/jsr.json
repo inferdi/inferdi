@@ -1,6 +1,6 @@
 {
   "name": "@inferdi/react",
-  "version": "7.0.1",
+  "version": "7.0.2",
   "license": "MIT",
   "exports": {
     ".": "./src/index.ts",
@@ -8,7 +8,7 @@
   },
   "imports": {
     "@inferdi/inferdi": "jsr:@inferdi/inferdi@^7.0.0",
-    "react": "npm:react@^19.2.8"
+    "react": "npm:react@^19.2.0"
   },
   "publish": {
     "include": [

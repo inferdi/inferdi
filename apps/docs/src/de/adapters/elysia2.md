@@ -1,17 +1,17 @@
 ---
-description: "Integriere InferDI mit Elysia 2.0.0-rc.7. Erstelle nach der Eingabevalidierung einen Request-Scope und gib ihn über den defer-Hook frei."
+description: "Integriere InferDI mit Elysia ^2.0.0-rc.7. Erstelle nach der Eingabevalidierung einen Request-Scope und gib ihn über den defer-Hook frei."
 ---
 
 # Elysia-2-Adapter
 
-`@inferdi/elysia2` bindet InferDI an Elysia `2.0.0-rc.7` an. Das Plugin erstellt nach der Eingabevalidierung einen Request-Scope, stellt ihn als `di.scope` bereit und gibt ihn über Elysias `defer`-Hook frei. Für Elysia `^1.4.20` gibt es den [Elysia-1-Adapter (`@inferdi/elysia`)](./elysia).
+`@inferdi/elysia2` bindet InferDI an Elysia `^2.0.0-rc.7` an. Das Plugin erstellt nach der Eingabevalidierung einen Request-Scope, stellt ihn als `di.scope` bereit und gibt ihn über Elysias `defer`-Hook frei. Für Elysia `^1.4.20` gibt es den [Elysia-1-Adapter (`@inferdi/elysia`)](./elysia).
 
 ## Installation
 
-Erforderlich sind InferDI `^7.0.0`, die exakte Peer-Version `elysia@2.0.0-rc.7` und TypeScript ab 5.7. Die Mindestversion von Node.js ist 22.18. Verwende für einen Node-HTTP-Server die getestete Version `@elysia/node@2.0.0-rc.2`. Das Plugin wurde auch mit Bun 1.4.5 getestet.
+Erforderlich sind InferDI `^7.0.0`, die Peer-Abhängigkeit `elysia@^2.0.0-rc.7` und TypeScript ab 5.7. Die Mindestversion von Node.js ist 22.18. Verwende für einen Node-HTTP-Server die getestete Version `@elysia/node@2.0.0-rc.2`. Das Plugin wurde auch mit Bun 1.4.5 getestet. Geprüft mit RC.7, RC.9–RC.13.
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 # Für einen Node-HTTP-Server
 pnpm add @elysia/node@2.0.0-rc.2
 ```

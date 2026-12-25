@@ -1,6 +1,6 @@
 {
   "name": "@inferdi/koa",
-  "version": "7.0.1",
+  "version": "7.0.2",
   "description": "Koa request-scope middleware for InferDI.",
   "keywords": [
     "typescript",
@@ -67,7 +67,7 @@
     "@inferdi/inferdi": "workspace:*",
     "@types/koa": "^3.0.0",
     "@vitest/coverage-v8": "^4.1.12",
-    "koa": "^3.3.0",
+    "koa": "^3.3.1",
     "tsup": "^8.3.0",
     "typescript": "^5.6.0",
     "vitest": "^4.1.12"

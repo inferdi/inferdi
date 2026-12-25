@@ -3,6 +3,7 @@ import { streamText } from 'hono/streaming'
 import {describe, expect, it, vi} from 'vitest'
 import {Container as ProductionContainer} from '@inferdi/inferdi/production'
 import {Container as DevelopmentContainer} from '@inferdi/inferdi/development'
+import {version as honoVersion} from '../node_modules/hono/package.json'
 import {
   inferdiHono,
   skipInferdiDispose,
@@ -98,6 +99,39 @@ class SingleScopeRoot<Scope extends InferdiScope> {
 
 function json(error: Error, c: Context, status = 500) {
   return c.json({ message: error.message }, status as 500)
+}
+
+const honoMajor = Number(honoVersion.split('.')[0])
+const nonErrorFailures = [
+  {label: 'a string', failure: 'request failed'},
+  {label: 'an object', failure: {reason: 'request failed'}},
+  {label: 'undefined', failure: undefined},
+  {label: 'null', failure: null},
+  {label: 'false', failure: false},
+  {label: 'zero', failure: 0}
+]
+
+async function expectNonErrorFailure(
+  request: Response | Promise<Response>,
+  failure: unknown,
+  handledErrors: Error[]
+) {
+  if (honoMajor === 4) {
+    await expect(request).rejects.toBe(failure)
+    expect(handledErrors).toHaveLength(0)
+    return
+  }
+
+  // Hono 5 normalizes non-Error throws before calling onError.
+  expect(honoMajor).toBe(5)
+  const response = await request
+  expect(response.status).toBe(503)
+  expect(await response.text()).toBe('handled')
+  expect(handledErrors).toHaveLength(1)
+  expect(handledErrors[0]).toBeInstanceOf(Error)
+  expect(handledErrors[0]).toHaveProperty('cause')
+  expect(handledErrors[0]?.cause).toBe(failure)
+  if (typeof failure === 'string') expect(handledErrors[0]?.message).toBe(failure)
 }
 
 describe('@inferdi/hono', () => {
@@ -1179,6 +1213,61 @@ describe('@inferdi/hono', () => {
     expect(response.status).toBe(500)
     expect(handledError).toBe(routeError)
     expect(root.scopes[0]?.disposeCalls).toBe(1)
+  })
+
+  describe.each(nonErrorFailures)('throwing $label', ({failure}) => {
+    it.each([true, false])('honors autoDispose: %s when a route fails after skip', async (autoDispose) => {
+      const root = new TestRoot()
+      const handledErrors: Error[] = []
+      const app = new Hono<InferdiHonoEnv<TestRoot>>()
+        .use(inferdiHono({container: root, autoDispose}))
+        .onError((error, context) => {
+          handledErrors.push(error)
+          expect(context.error).toBe(error)
+          expect(context.var.di).toBe(root.scopes[0])
+          expect(context.var.di.disposed).toBe(false)
+          return context.text('handled', 503)
+        })
+        .get('/', (context) => {
+          skipInferdiDispose(context)
+          throw failure
+        })
+
+      try {
+        await expectNonErrorFailure(app.fetch(new Request('http://localhost/')), failure, handledErrors)
+        expect(root.scopes[0]?.disposed).toBe(autoDispose)
+        expect(root.scopes[0]?.disposeCalls).toBe(autoDispose ? 1 : 0)
+      } finally {
+        if (!autoDispose) await root.scopes[0]?.dispose()
+      }
+    })
+
+    it('disposes a half-built scope before surfacing a setup failure', async () => {
+      const root = new TestRoot()
+      const handledErrors: Error[] = []
+      const route = vi.fn((context: Context) => context.text('unexpected route'))
+      const app = new Hono<InferdiHonoEnv<TestRoot>>()
+        .use(inferdiHono({
+          container: root,
+          autoDispose: false,
+          setupScope(scope, context) {
+            expect(context.var.di).toBe(scope)
+            throw failure
+          }
+        }))
+        .onError((error, context) => {
+          handledErrors.push(error)
+          expect(context.var.di).toBeUndefined()
+          expect(root.scopes[0]?.disposed).toBe(true)
+          return context.text('handled', 503)
+        })
+        .get('/', route)
+
+      await expectNonErrorFailure(app.fetch(new Request('http://localhost/')), failure, handledErrors)
+      expect(route).not.toHaveBeenCalled()
+      expect(root.scopes[0]?.disposed).toBe(true)
+      expect(root.scopes[0]?.disposeCalls).toBe(1)
+    })
   })
 
   it('skipInferdiDispose skips disposal for one request only', async () => {

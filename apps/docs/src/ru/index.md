@@ -51,11 +51,11 @@ const users = container.get('users')
 <div class="adapter-grid">
   <a href="/ru/adapters/react"><img src="/react.png" alt=""><strong>React 19</strong><span>Типизированный контекст, Suspense-хуки и управляемые скоупы.</span></a>
   <a href="/ru/adapters/fastify"><img src="/fastify.png" alt=""><strong>Fastify 5</strong><span>Отдельный типизированный скоуп и освобождение ресурсов после запроса.</span></a>
-  <a href="/ru/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4</strong><span>Типизированные переменные контекста для Workers, Bun и Node.</span></a>
+  <a href="/ru/adapters/hono"><img src="/hono.png" alt=""><strong>Hono 4 / 5</strong><span>Типизированные переменные контекста для Workers, Bun и Node.</span></a>
   <a href="/ru/adapters/koa"><img src="/koa.png" alt=""><strong>Koa 3</strong><span>Скоуп запроса следует жизненному циклу middleware.</span></a>
   <a href="/ru/adapters/express"><img src="/express.png" alt=""><strong>Express 5</strong><span>Типизированные скоупы для middleware и маршрутов.</span></a>
   <a href="/ru/adapters/elysia"><img src="/elysia.png" alt=""><strong>Elysia 1</strong><span>Скоупы запроса с настройкой после валидации для Elysia ^1.4.20.</span></a>
-  <a href="/ru/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Скоупы запроса после валидации в Elysia 2.0.0-rc.7.</span></a>
+  <a href="/ru/adapters/elysia2"><img src="/elysia.png" alt=""><strong>Elysia 2</strong><span>Скоупы запроса после валидации в Elysia ^2.0.0-rc.7.</span></a>
 </div>
 
 <section class="home-next" aria-labelledby="home-next-title">

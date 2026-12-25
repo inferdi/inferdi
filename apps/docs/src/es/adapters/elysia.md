@@ -2,7 +2,7 @@
 
 [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) es un plugin de Elysia `^1.4.20`. En modo con scope, crea un scope de petición, lo expone en el contexto de Elysia, lo mantiene disponible para los manejadores de errores del usuario y lo libera desde `onAfterResponse`.
 
-Para Elysia `2.0.0-rc.7`, usa el [adaptador para Elysia 2 (`@inferdi/elysia2`)](./elysia2).
+Para Elysia `^2.0.0-rc.7`, usa el [adaptador para Elysia 2 (`@inferdi/elysia2`)](./elysia2).
 
 ## Instalación
 

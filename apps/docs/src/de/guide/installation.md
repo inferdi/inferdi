@@ -56,15 +56,16 @@ Für direkte JSR-Importe in Deno nutze `jsr:@inferdi/inferdi/development` für D
 | Deno | Ab 1.42 für `deno add` mit JSR |
 | TypeScript | 5.2 |
 
-In den InferDI-Paketen angegebene Mindestversionen für Node.js
+Node.js-Mindestversionen für InferDI und die installierten Framework-Versionen
 
 | InferDI | Node.js |
 | --- | --- |
 | `@inferdi/inferdi`, [React](../adapters/react) | 16+ |
-| [Hono](../adapters/hono) (Host mit Fetch-APIs) | 16.9+ |
+| [Hono 4](../adapters/hono) (Host mit Fetch-APIs) | 16.9+ |
+| [Hono 5](../adapters/hono) | 22.12+ |
 | [Koa](../adapters/koa), [Express](../adapters/express) | 18+ |
 | [Fastify](../adapters/fastify), [Elysia 1](../adapters/elysia) (`^1.4.20`) | 20+ |
-| [Elysia 2](../adapters/elysia2) (`2.0.0-rc.7`) | 22.18+ |
+| [Elysia 2](../adapters/elysia2) (`^2.0.0-rc.7`) | 22.18+ |
 
 Auf Node-Versionen ohne native Unterstützung für `Symbol.dispose` und `Symbol.asyncDispose` ergänzt InferDI beim Import die Symbole per Polyfill. Damit bleibt die Zusammenarbeit mit Explicit Resource Management möglich.
 
@@ -81,7 +82,7 @@ Installiere das Kernpaket, den Adapter und das Framework als Peer-Abhängigkeit:
 ### React
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/react 'react@>=19.2.8 <20'
+pnpm add @inferdi/inferdi @inferdi/react react@^19.2.0
 ```
 
 ### Fastify
@@ -93,8 +94,10 @@ pnpm add @inferdi/inferdi @inferdi/fastify fastify@^5
 ### Hono
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+Für Hono 4 verwende `hono@^4` mit denselben InferDI-Paketen. Der [Hono-Adapter-Leitfaden](../adapters/hono) beschreibt die Kompatibilität mit TypeScript und JSR.
 
 ### Koa
 
@@ -119,7 +122,7 @@ pnpm add @inferdi/inferdi @inferdi/elysia 'elysia@^1.4.20'
 ### Elysia 2
 
 ```bash
-pnpm add @inferdi/inferdi@^7.0.1 @inferdi/elysia2@^7.0.1 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@^7.0.2 @inferdi/elysia2@^7.0.2 elysia@^2.0.0-rc.7
 ```
 
 Für Elysia wählst du den Befehl für deine Version. Der [Elysia-2-Leitfaden](../adapters/elysia2) nennt die mit rc.7 getesteten Versionen des Node-HTTP-Adapters und von Bun.

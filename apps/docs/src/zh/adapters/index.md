@@ -9,12 +9,12 @@ InferDI 适配器把精确的容器类型连接到框架 lifecycle。HTTP 适配
 | 软件包 | 框架 | 作用域位置 | 仅根模式 |
 | --- | --- | --- | --- |
 | [`@inferdi/fastify`](https://github.com/inferdi/inferdi/tree/main/packages/fastify) | Fastify v5 | `request.di` | 支持 |
-| [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) | Hono v4 | `c.var.di` | 不支持 |
+| [`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) | Hono v4/v5 | `c.var.di` | 不支持 |
 | [`@inferdi/koa`](https://github.com/inferdi/inferdi/tree/main/packages/koa) | Koa v3 | `ctx.state.di` | 不支持 |
 | [`@inferdi/express`](https://github.com/inferdi/inferdi/tree/main/packages/express) | Express 5 | `req.di` | 不支持 |
 | [`@inferdi/elysia`](https://github.com/inferdi/inferdi/tree/main/packages/elysia) | [Elysia 1](./elysia) `^1.4.20` | `context.di` | 支持 |
-| `@inferdi/elysia2` | [Elysia 2](./elysia2) `2.0.0-rc.7` | `context.di.scope` | 支持 |
-| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react) | React 19.2.8+ | React context | 外部 `Provider` |
+| `@inferdi/elysia2` | [Elysia 2](./elysia2) `^2.0.0-rc.7` | `context.di.scope` | 支持 |
+| [`@inferdi/react`](https://github.com/inferdi/inferdi/tree/main/packages/react) | React 19.2+ | React context | 外部 `Provider` |
 
 React 使用组件 lifecycle，而不是下面的 request lifecycle。外部 `Provider` 永远不会释放容器；managed `ScopeProvider` 在 commit 后创建子 scope，并始终释放它。参见 [React 适配器](./react)。
 

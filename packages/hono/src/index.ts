@@ -26,6 +26,7 @@
  */
 
 import type { Context, Env, MiddlewareHandler } from 'hono'
+import {skippedContexts} from './skipped-contexts.ts'
 
 /**
  * A value of type `T` or a promise resolving to it. Used by the scope hooks so
@@ -241,8 +242,6 @@ type TypedContext<
   Scope extends InferdiScope,
   Key extends string,
 > = Context<ExposedEnv<E, Scope, Key>>
-
-const skippedContexts = new WeakSet<Context>()
 
 function assertScopeSlot(key: string, value: unknown): void {
   if (value !== undefined && typeof (value as Partial<InferdiScope> | null)?.dispose !== 'function') {

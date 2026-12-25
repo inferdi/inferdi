@@ -1,12 +1,16 @@
 # Hono-Adapter
 
-[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) ist Middleware für Hono v4. Sie erstellt je Middleware-Aufruf einen Request-Scope, stellt ihn über Hono-Kontextvariablen bereit und gibt ihn nach Abschluss der begrenzten Routenpipeline frei.
+[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) ist Middleware für Hono v4 und v5. Sie erstellt je Middleware-Aufruf einen Request-Scope, stellt ihn über Hono-Kontextvariablen bereit und gibt ihn nach Abschluss der begrenzten Routenpipeline frei.
 
 ## Installation
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+Für Hono 4 installieren Sie `hono@^4`. Für JSR verwende `jsr:@inferdi/hono` mit Hono 4 und `jsr:@inferdi/hono/v5` mit Hono 5. Unter Node.js benötigt Hono 5 mindestens Version 22.12. Hono 4 benötigt mindestens Version 16.9 mit von der Laufzeitumgebung bereitgestellten Fetch-APIs.
+
+TypeScript 5.2+ funktioniert mit `skipLibCheck`. Die vollständige Prüfung aktueller Hono-Deklarationen benötigt TypeScript 5.7+. Verwende für ESM `moduleResolution: Bundler`, `Node16` oder `NodeNext`. Für CommonJS mit Hono 5 verwende TypeScript 5.8+ und `module: NodeNext`.
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -106,6 +110,8 @@ Der Adapter erweitert Honos `ContextVariableMap` nicht global. Fehlende Middlewa
 
 Honos Streaming-Helfer können eine `Response` zurückgeben, bevor der Stream-Callback fertig ist. Rufe `skipInferdiDispose(c)` auf und gib den Scope innerhalb des Stream-Lebenszyklus frei.
 
+Das Beispiel setzt einen im Graphen registrierten Dienst `events` mit `subscribe()` voraus.
+
 ```ts
 import { stream } from 'hono/streaming'
 import { skipInferdiDispose } from '@inferdi/hono'
@@ -130,4 +136,6 @@ app.get('/events', (c) => {
 
 Ein vom Adapter beobachteter Routenfehler übergeht den Skip. `autoDispose` bleibt wirksam. Der Skip gilt für alle InferDI-Middleware-Instanzen im selben Hono-Kontext. Gib jeden behaltenen Scope an deiner Abschlussgrenze frei.
 
-Ein einzelner Literalschlüssel garantiert den Scope. Prüfe bei dynamischen Schlüsseln, ob der Scope vorhanden ist. Unter Node.js ab 16.9 stellt der Host die Fetch-APIs bereit. Bei Verwendung von `@hono/node-server` gelten zusätzlich dessen Node.js-Anforderungen.
+Hono 4 lässt geworfene Werte, die keine `Error`-Instanzen sind, aus dem Request propagieren. Hono 5 übergibt einen `Error` an `onError` und erhält den ursprünglichen Wert in `error.cause`. Für beide Versionen gelten dieselben Regeln zur Scope-Verantwortung.
+
+Ein einzelner Literalschlüssel garantiert den Scope. Prüfe bei dynamischen Schlüsseln, ob der Scope vorhanden ist. Bei Verwendung von `@hono/node-server` gelten zusätzlich dessen Node.js-Anforderungen.

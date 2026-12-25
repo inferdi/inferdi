@@ -1,12 +1,16 @@
 # Hono 适配器
 
-[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) 是 Hono v4 中间件。它在每次中间件调用时创建一个请求作用域，通过 Hono 上下文变量暴露它，并在受限的路由管线完成之后释放它。
+[`@inferdi/hono`](https://github.com/inferdi/inferdi/tree/main/packages/hono) 是 Hono v4 和 v5 的中间件。它在每次中间件调用时创建一个请求作用域，通过 Hono 上下文变量暴露它，并在受限的路由管线完成之后释放它。
 
 ## 安装
 
 ```bash
-pnpm add @inferdi/inferdi @inferdi/hono hono@^4
+pnpm add @inferdi/inferdi@7 @inferdi/hono@7 hono
 ```
+
+使用 Hono 4 时，请安装 `hono@^4`。使用 JSR 时，Hono 4 对应 `jsr:@inferdi/hono`，Hono 5 对应 `jsr:@inferdi/hono/v5`。在 Node.js 上，Hono 5 要求 22.12 或更高版本。Hono 4 要求 16.9 或更高版本，并由运行环境提供 Fetch API。
+
+TypeScript 5.2 及更高版本可配合 `skipLibCheck` 使用。完整检查当前 Hono 类型声明需要 TypeScript 5.7 或更高版本。ESM 使用 `moduleResolution: Bundler`、`Node16` 或 `NodeNext`。使用 CommonJS 和 Hono 5 时，请使用 TypeScript 5.8 或更高版本以及 `module: NodeNext`。
 
 ```ts
 import { randomUUID } from 'node:crypto'
@@ -106,6 +110,8 @@ const app = new Hono<AppEnv>()
 
 Hono 的流式辅助函数可能在流回调完成之前就返回一个 `Response`。请调用 `skipInferdiDispose(c)`，并从流的生命周期中释放作用域。
 
+此示例假定图中已注册具有 `subscribe()` 方法的 `events` 服务。
+
 ```ts
 import { stream } from 'hono/streaming'
 import { skipInferdiDispose } from '@inferdi/hono'
@@ -130,4 +136,6 @@ app.get('/events', (c) => {
 
 适配器观察到路由错误时会忽略跳过标记，`autoDispose` 仍然适用。跳过标记会影响同一 Hono 上下文中的所有 InferDI 中间件实例。请在应用自己的完成边界清理保留的每个作用域。
 
-单个字面量键保证作用域存在。使用动态键时，请先检查作用域是否存在。Node.js 16.9 及以上版本需要由宿主提供 Fetch API。使用 `@hono/node-server` 时，还需遵守该包的 Node.js 版本要求。
+Hono 4 会将抛出的非 `Error` 实例传播到请求之外。Hono 5 会将 `Error` 传给 `onError`，并在 `error.cause` 中保留原始值。两个版本遵循相同的作用域所有权规则。
+
+单个字面量键保证作用域存在。使用动态键时，请先检查作用域是否存在。使用 `@hono/node-server` 时，还需遵守该包的 Node.js 版本要求。

@@ -34,11 +34,27 @@ Managed scopes start in a committed Effect and show their fallback during server
 ## Install
 
 ```sh
-pnpm add @inferdi/inferdi@7 @inferdi/react@7 react@">=19.2.8 <20"
+pnpm add @inferdi/inferdi@7 @inferdi/react@7 react@^19.2.0
 pnpm add -D @types/react@19
 ```
 
-React 19.2.8 or later in the 19.x line · TypeScript 5.2+ · Node.js 16+ for classic SSR
+React 19.2.0 or later in the 19.x line · TypeScript 5.2+ · Node.js 16+ for classic SSR
+
+The managed scope provider uses `useEffectEvent`, available since React 19.2.
+
+When installing from JSR, React is a regular dependency because [JSR does not support peer dependencies](https://github.com/jsr-io/jsr/issues/880). Changing React versions can leave a second copy installed, causing `Invalid hook call`. With pnpm 10, set `pnpm.overrides` in the root `package.json` to the React version used by your application (and matching `react-dom`).
+
+```json
+{
+  "pnpm": {
+    "overrides": {
+      "react": "19.2.8"
+    }
+  }
+}
+```
+
+Run `pnpm install` after updating the override.
 
 **[Connect a container to React](https://inferdi.com/adapters/react#bind-an-exact-container-type)** · [Suspense](https://inferdi.com/adapters/react#service-hooks-and-suspense) · [Server rendering](https://inferdi.com/adapters/react#server-rendering)
 

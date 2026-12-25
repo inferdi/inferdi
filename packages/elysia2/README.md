@@ -29,10 +29,10 @@ An order endpoint can reject a quantity of zero before opening a database transa
 ## Install
 
 ```sh
-pnpm add @inferdi/inferdi@7 @inferdi/elysia2@7 elysia@2.0.0-rc.7
+pnpm add @inferdi/inferdi@7 @inferdi/elysia2@7 elysia@^2.0.0-rc.7
 ```
 
-Requires exactly Elysia `2.0.0-rc.7` · TypeScript 5.7+ · Node.js 22.18+ when running on Node · [Using Elysia 1?](https://inferdi.com/adapters/elysia)
+Elysia `^2.0.0-rc.7` (verified RC.7, RC.9–RC.13) · TypeScript 5.7+ · Node.js 22.18+ when running on Node · [Using Elysia 1?](https://inferdi.com/adapters/elysia)
 
 **[Add a validated route](https://inferdi.com/adapters/elysia2#request-scope)** · [Node server setup](https://inferdi.com/adapters/elysia2#install)
 

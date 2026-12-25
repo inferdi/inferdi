@@ -1,14 +1,19 @@
 {
   "name": "@inferdi/hono",
-  "version": "7.0.1",
+  "version": "7.0.2",
   "license": "MIT",
-  "exports": "./src/index.ts",
+  "exports": {
+    ".": "./src/index.ts",
+    "./v5": "./src/v5.ts"
+  },
   "imports": {
-    "hono": "npm:hono@^4.0.0"
+    "hono": "npm:hono@^4.0.0",
+    "hono5": "npm:hono@^5.0.0"
   },
   "publish": {
     "include": [
       "src/**/*.ts",
+      "src/v5.ts",
       "README.md",
       "LICENSE",
       "jsr.json"
